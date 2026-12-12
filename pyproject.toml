@@ -9,7 +9,7 @@ description = "Terminal browser for the Korg Wavestation SR"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "GPL-2.0-or-later" }
-dependencies = ["textual>=0.40", "python-rtmidi>=1.5", "vinsynlib>=0.4.4", "rich>=13"]
+dependencies = ["textual>=0.40", "python-rtmidi>=1.5", "vinsynlib>=0.6.0", "rich>=13"]
 
 [project.scripts]
 kwsed = "kwsed.entry:app"
@@ -72,10 +72,10 @@ ignore = [
 max-complexity = 10
 
 [tool.ruff.lint.isort]
-# vinsynlib is a sibling checkout rather than a published package, so ruff
-# cannot tell that it is ours and not third-party. Saying so keeps the import
-# block in one piece instead of splitting the family's code away from this
-# project's.
+# vinsynlib is this family's shared library, developed alongside this
+# project rather than vendored from an index, so ruff cannot tell that it
+# is ours and not third-party. Saying so keeps the import block in one
+# piece instead of splitting the family's code away from this project's.
 known-first-party = ["kws", "kwsed", "vinsynlib"]
 
 # Existing findings only. A new file, or a new occurrence in a file not listed
