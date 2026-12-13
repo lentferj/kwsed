@@ -19,3 +19,6 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 .hypothesis/
+
+# Local agent tooling state; never part of the published tree.
+.opencode/
