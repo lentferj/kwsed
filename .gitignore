@@ -19,3 +19,6 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 .hypothesis/
+
+# Local AI assistant instructions and orchestration files.
+/docs/IMPORT_SELFCONTAINED_PROMPTS.md
