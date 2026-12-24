@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import random
-from typing import Any
+from typing import Any, Callable, TypeVar, cast
 
-from hypothesis import given
+from hypothesis import given as _given
 from hypothesis import strategies as st
 
 from kws.fx import (
@@ -21,6 +21,9 @@ from kws.fx_tables import (
     FX_PRESETS,
     FxPclEntry,
 )
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+given = cast(Callable[..., Callable[[_F], _F]], _given)
 
 
 def test_type_and_group_counts():

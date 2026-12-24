@@ -21,13 +21,20 @@ should hold for all valid inputs.
 
 from __future__ import annotations
 
+from typing import Any, Callable, TypeVar, cast
+
 import hypothesis.strategies as st
-from hypothesis import given, settings
+from hypothesis import given as _given
+from hypothesis import settings as _settings
 
 from kws import banks, deps
 from kws import messages as m
 from kws import records as r
 from kws import relations as rel
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+given = cast(Callable[..., Callable[[_F], _F]], _given)
+settings = cast(Callable[..., Callable[[_F], _F]], _settings)
 
 # --- 1. Nibble encoding round-trip ---------------------------------------------
 
