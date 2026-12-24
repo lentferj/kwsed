@@ -149,9 +149,10 @@ class FilePickerScreen(ModalScreen[Optional[str]]):
 
     ``start`` is a directory, a file or nothing; :func:`start_folder`
     decides what is opened.  The answer is the absolute path of the file
-    ``⏎`` landed on, or ``None`` when the user cancels.  The screen
-    never closes on navigation, so the answer is always one deliberate
-    key away.
+    ``⏎`` landed on, or ``None`` when the user cancels.  With
+    ``allow_directories``, ``ctrl+d`` instead answers with the current
+    directory.  The screen never closes on navigation, so the answer is
+    always one deliberate key away.
     """
 
     DEFAULT_CSS = """
@@ -171,6 +172,7 @@ class FilePickerScreen(ModalScreen[Optional[str]]):
         Binding("escape", "cancel", "Cancel"),
         Binding("q", "cancel", "Cancel"),
         Binding("r", "refresh", "Refresh"),
+        Binding("ctrl+d", "pick_folder", "Use this folder"),
         Binding("enter", "open", "Open", priority=True),
     ]
 
@@ -184,9 +186,11 @@ class FilePickerScreen(ModalScreen[Optional[str]]):
         start: str = "",
         title: str = "Open an import file",
         start_row: int = 0,
+        allow_directories: bool = False,
     ) -> None:
         super().__init__()
         self._title = title
+        self._allow_directories = allow_directories
         self._folder = Path(start_folder(start))
         # A direct unreadable start folder falls back to home.
         try:
@@ -198,6 +202,9 @@ class FilePickerScreen(ModalScreen[Optional[str]]):
         self._entries: List[_Entry] = []
 
     def compose(self) -> ComposeResult:
+        hint = "⏎ open · r refresh · esc / q cancel"
+        if self._allow_directories:
+            hint = "⏎ open · r refresh · ctrl+d use this folder · esc / q cancel"
         with Vertical():
             yield Label(self._title, classes="title")
             yield Static(
@@ -209,11 +216,7 @@ class FilePickerScreen(ModalScreen[Optional[str]]):
                 zebra_stripes=True,
             )
             yield Static("", id=self.STATUS_ID, classes="status", markup=False)
-            yield Static(
-                "⏎ open · r refresh · esc / q cancel",
-                classes="hint",
-                markup=False,
-            )
+            yield Static(hint, classes="hint", markup=False)
 
     def on_mount(self) -> None:
         table = self.query_one(f"#{self.TABLE_ID}", DataTable)
@@ -268,8 +271,17 @@ class FilePickerScreen(ModalScreen[Optional[str]]):
             return
         self._load(path)
 
+    def action_pick_folder(self) -> None:
+        """``ctrl+d``: answer with the current directory, when allowed."""
+        if not self._allow_directories:
+            return
+        self.dismiss(str(self._folder))
+
     def on_key(self, event: Key) -> None:
         key = getattr(event, "key", "")
+        if key == "ctrl+d":
+            # Left to its binding/action; never treat as filter/jump text.
+            return
         if len(key) != 1 or not key.isalpha() or key in ("q", "r"):
             return
         table = self.query_one(f"#{self.TABLE_ID}", DataTable)
@@ -293,6 +305,11 @@ class FilePickerScreen(ModalScreen[Optional[str]]):
         table = self.query_one(f"#{self.TABLE_ID}", DataTable)
         row = table.cursor_row if self._entries else 0
         self._load(self._folder, row)
+
+    @property
+    def allow_directories(self) -> bool:
+        """Whether ``ctrl+d`` may answer with the current directory."""
+        return self._allow_directories
 
     @property
     def folder(self) -> Path:

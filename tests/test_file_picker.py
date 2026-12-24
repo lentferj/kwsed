@@ -267,3 +267,97 @@ async def test_bracket_filename(tmp_path: Path) -> None:
         await app.push_screen(screen)
         await pilot.pause()
         assert "take\\[1].syx" in _listing(screen)
+
+
+def _hint(screen: FilePickerScreen) -> str:
+    label = screen.query_one(".hint", Static)
+    return str(label.content)
+
+
+async def test_ctrl_d_disabled_does_nothing(folder: Path) -> None:
+    answered: List[Optional[str]] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder))
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        assert screen.allow_directories is False
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+        assert answered == []
+        assert app.screen is screen
+
+
+async def test_ctrl_d_returns_current_folder(folder: Path) -> None:
+    answered: List[Optional[str]] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        assert screen.allow_directories is True
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+        assert answered == [str(folder)]
+
+
+async def test_ctrl_d_returns_folder_after_navigation(folder: Path) -> None:
+    answered: List[Optional[str]] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        await pilot.press("down")  # .. -> Sub/
+        await pilot.press("enter")
+        await pilot.pause()
+        assert _folder_line(screen) == str(folder / "Sub")
+        await pilot.press("ctrl+d")
+        await pilot.pause()
+        assert answered == [str(folder / "Sub")]
+
+
+async def test_enter_on_file_still_returns_path_with_allow_directories(
+    folder: Path,
+) -> None:
+    answered: List[Optional[str]] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        await pilot.press("down")  # .. -> Sub/
+        await pilot.press("down")  # Sub/ -> song.syx
+        await pilot.press("enter")
+        await pilot.pause()
+        assert answered == [os.path.abspath(folder / "song.syx")]
+
+
+async def test_escape_still_cancels_with_allow_directories(folder: Path) -> None:
+    answered: List[Optional[str]] = []
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen, answered.append)
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert answered == [None]
+
+
+async def test_hint_mentions_ctrl_d_only_when_enabled(folder: Path) -> None:
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=False)
+        await app.push_screen(screen)
+        await pilot.pause()
+        assert "ctrl+d" not in _hint(screen)
+
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(folder), allow_directories=True)
+        await app.push_screen(screen)
+        await pilot.pause()
+        hint = _hint(screen)
+        assert "ctrl+d" in hint
+        assert "folder" in hint.lower()
