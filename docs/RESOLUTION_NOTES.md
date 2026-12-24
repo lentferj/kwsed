@@ -1085,3 +1085,144 @@ Verified on the unit: `N` opens the menu; space ticks kinds; `w` arms the shared
 ### Init Bank: Multi Mode Setup (4th line)
 
 - Added a global **Multi Mode Setup** toggle to the Init menu (4th line). The Init Multi dump is embedded and pinned (derived from the on-unit 2–31 template, sets 0–15 bank 0/perf `m+c-1` level 127, sets 16–31 bank 1/perf 0/level `m+c-1`), written as one backed-up, verified `write_multi`.
+## 25. Sysex library backend, canonical rows, and review-only similarity
+
+This branch adds an offline sysex library (store + import + CLI) in the
+sibling-project style. No TUI wiring lands here; the app keeps its existing
+behaviour and the new helpers are not bound to a key.
+
+### Canonical library rows (`kws/libcodec.py`)
+
+The library stores self-contained, relocation-invariant rows so a record can
+be rebuilt into any writable bank without depending on where it came from.
+
+- **Patch row** (`PATCH_ROW_VERSION=1`, `PATCH_ROW_SIZE = 4 + 426 + 8784 =
+  9214`): `[4-byte header][426-byte patch][8784-byte private wave-sequence
+  bank]`. Header = `(version, flags, 0, 0)`. Flags: `FLAG_INCOMPLETE=0x01`,
+  `FLAG_NEEDS_PCM=0x02`. `bank 0` inside a canonical patch row is a sentinel
+  meaning "the private bank in this row", not RAM 1. The private bank holds
+  the patch's relocated wave-sequence closure for writable display banks
+  (0,1,2 = RAM 1-3 and 11 = Card); ROM sequence references stay symbolic.
+  An unresolved or overflowing closure (>32 sequences or >500 real steps) is
+  flagged incomplete and never guessed.
+- **Performance row** (`PERFORMANCE_ROW_VERSION=1`, `PERFORMANCE_ROW_SIZE =
+  4 + 181 + 8*34 = 457`): `[4-byte header][181-byte performance][8 x 34-byte
+  part refs]`. Each ref is one of `REF_UNUSED`, `REF_DIGEST` (32-byte
+  canonical patch sound digest, for a writable-bank patch), `REF_ROM`
+  (symbolic bank+patch), or `REF_MISSING`. Writable-part pointers inside the
+  stored performance are zeroed so the row does not depend on where the patch
+  lived.
+- **Codec** (`WavestationCodec(RecordCodec)`, kinds `patch`/`performance`):
+  the sound mask hides the header, name and part-pointer bytes and the
+  performance 21-byte FX block, so vinsynlib's full/fx-only tiers work;
+  `fx_bytes` returns the FX block for performances and `None` for patches.
+  The sound digest is relocation-invariant (it hashes the masked canonical
+  row). `build_library_rows(source)` builds patch rows then performance rows.
+
+### Store binding (`kws/syxdb.py`)
+
+`kws/syxdb.py` binds `vinsynlib.syxdb` to the Wavestation codec with
+`APP_NAME="kwsed"`. The default library path lives beside the favourites DB
+(same per-platform data dir, `sysex-library.db`). It exposes the module-level
+helpers `sound_digest`/`full_digest`/`masked_sound` (two-argument spelling,
+bound to the codec), `DuplicateGroup.with_tiers` defaulting to the codec,
+hidden-row handling (`hide`/`restore`/`list_hidden`), and `display_names`
+which adds a `#n` suffix at render time only (stored names are never
+rewritten).
+
+The digest scheme is stamped in `library_meta` under
+`kwsed_digest_scheme = "canonical-1"`. A library written under an older/missing
+scheme is re-indexed once on open so stored sound digests match the current
+codec mask.
+
+### Archive/directory staging (`kws/staging.py`)
+
+Staging is adapted from tg500ed's `tg500/archiveimport.py` (same project
+family, GPL-2.0-or-later); stdlib only. It accepts a plain file, a directory,
+or an archive (`.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, gzip, xz),
+detected by magic bytes and suffix; archives may nest. RAR data is recognised
+and reported as unsupported, never opened.
+
+Safety limits (`ArchiveLimits`): depth 4, 2000 members, 128 MiB per member,
+512 MiB total, compression ratio 1000. Members are streamed with enforced
+limits (a lying header cannot grow past them). Absolute paths, `..`
+components, links and special entries are rejected as scan issues. Plain
+(non-archive) content is not judged here; only archive structure errors become
+issues.
+
+Every staged file carries provenance. A plain file's provenance is its
+absolute path. An archive member carries durable `archive-v1:` provenance: a
+JSON list of the outermost archive path followed by each staged member name
+from the outside in (duplicate members keep their `~n` staged suffix).
+`materialize_source` re-extracts the whole archive chain preserving each
+archive's internal layout, so siblings resolve relative to the yielded member
+as they did inside the archive.
+
+### Grouping and library import (`kwsed/ingest_sources.py`, `kwsed/libraryingest.py`)
+
+`ingest_sources.group_staged_files` groups staged files by directory and a
+normalised stem, merges companion components (performances/patches/waveseq
+splits of the same bank) into one logical `GroupedBank`, collapses
+byte-identical duplicates, and reports per-file issues. Mixed/all-data sources
+keep their own scope as supplied.
+
+`libraryingest.import_path(path, library, *, recursive=True,
+policy=DISCARD_SOUND, limits=None, progress=None, cancel=None, on_ask=None)`
+stages, groups, builds canonical rows, and inserts them. It returns
+`IngestSummary(scanned, imported, skipped, files_failed, issues, cancelled,
+hidden_skipped)`. Semantics: hidden sounds (same sound digest already hidden
+for the kind) are skipped and never re-imported; duplicate policy is applied
+per row via `vinsynlib.syxdb.apply_policy` (`DISCARD_SOUND` default;
+`DISCARD_FULL` / keep-fx-variants; `BYPASS` / no-dupe-check). A per-hit `Ask`
+consults `on_ask` and defaults to skip when no callback is supplied. A row
+that fails to canonicalise/insert is recorded as an issue (`files_failed`
+counted) and the run continues. Cooperative cancel stops at the next row
+boundary and keeps rows already inserted (`cancelled=True`).
+
+### Review-only similarity (`kws/similarity.py`)
+
+`find_similar`/`compare_patches`/`compare_performances` rank near-duplicate
+canonical rows for human review. They never decide anything and never touch
+the store, MIDI, or UI.
+
+Method (v1, byte-region): candidates must share a wave/identity key, so
+unrelated sounds are not paired. Patch bucketing uses PCM wave identity,
+sequence-content hash, ROM sequence identity, or the canonical private-bank
+content hash; performance bucketing uses the part ref key. Pairs already
+identical by `sound_digest` are skipped (left to exact dedupe); patches whose
+writable wave-sequence closure is incomplete are counted as unverified and
+skipped.
+
+Scoring is weighted byte-region distance over documented regions (part pointer
+bytes masked). A changed byte costs at least `CHANGE_FLOOR = 0.35` of its
+weight plus a magnitude term. Weights: patch settings 1.0/byte, patch
+oscillator blocks 2.0/byte; performance FX 2.0/byte, performance part regions
+1.0/byte. Defaults: `min_score 75.0`, `limit 500`. Output is a
+`SimilarityReport` of scored `SimilarPair`s with per-region `Difference`
+reasons.
+
+### CLI (`kwsed/dbcli.py`, wired by `kwsed/cli.py`)
+
+Offline `db-*` commands (no device): `db-list`, `db-show`, `db-fav`,
+`db-rate`, `db-tag`, `db-note`, `db-hide`, `db-restore`, `db-hidden`,
+`db-dedupe`, `db-reindex`, `db-import`, `db-similar`. All take `--db PATH`
+(default: library beside the favourites DB). `db-import PATH [--no-recursive]
+[--no-dupe-check | --keep-fx-variants]` exits 0 on success, 1 on partial
+failure/cancel (inserted rows kept), 2 when the source or library cannot be
+opened. `db-similar [--kind] [--min-score] [--limit]` reports pairs for review
+only.
+
+### Unresolved
+
+- Wire the shared LibraryScreen + busy/help/statusline into `kwsed/app.py` and
+  split the ~14.5k-line app into `kwsed/screens/`; move the key `L` -> Library
+  and `label-card` -> `ctrl+l` (TODO 30). `kwsed/libraryscreen.py` binding
+  helpers exist but are not wired.
+- Preview ladder L0-L3 and hardware probes H1-H4 (TODO 31); any write-capable
+  preview must reuse the fenced write path.
+- Upstream the generic staged modules into vinsynlib 0.7 and keep kwsed as a
+  thin binding (TODO 32).
+- Similarity v2 per-parameter weights once patch/performance interiors are
+  decoded beyond the current regions (TODO 33, depends on TODO 2).
+- Whole-bank / multi-card TUI import flows remain as they were; the new
+  library is a separate offline store, not a replacement for the bank cache.

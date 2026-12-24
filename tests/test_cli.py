@@ -884,6 +884,19 @@ class TestOfflineNeverBuildsADevice:
             "ports",
             "cards",
             "import",
+            "db-list",
+            "db-show",
+            "db-fav",
+            "db-rate",
+            "db-tag",
+            "db-note",
+            "db-hide",
+            "db-restore",
+            "db-hidden",
+            "db-dedupe",
+            "db-reindex",
+            "db-import",
+            "db-similar",
         }
 
     def test_backup_list_needs_no_unit_but_save_and_restore_do(self):

@@ -485,6 +485,7 @@ means the command works from the local archives/cache.
 | `backup show FILE` | print an envelope's metadata, blocks and annotations | no | no |
 | `backup save` | read banks into backup envelopes with `--yes` | yes | no |
 | `backup restore FILE` | write an envelope back | yes | with `--yes` |
+| `db-*` | offline sysex library (import/list/show/fav/rate/tag/note/hide/restore/hidden/dedupe/reindex/similar) | no | no |
 
 ```sh
 kwscli banks
@@ -824,6 +825,80 @@ sequence bank still needs that bank supplied. Multisets are read for listing
 but are not stored in the bank cache.
 
 ---
+
+## Sysex library
+
+`kwscli` can also keep a persistent, offline library of sounds in a small
+SQLite database. It is separate from the bank cache: the cache holds whole
+bank records for the browser and copy workflow, while the library holds
+individual records you can tag, rate, hide, dedupe and search across imports.
+
+Each stored row is a **canonical, self-contained** record. A patch row keeps
+the patch bytes together with the private wave-sequence data that patch needs,
+and a performance row keeps the performance together with references to the
+patches its parts use (a sound digest for a writable-bank patch, or a symbolic
+ROM reference). That makes a row portable: it does not depend on which bank
+slot it was read from, and the same sound imported from two places compares by
+content rather than by address.
+
+The library lives beside the favourites database (on Linux,
+`~/.local/share/kwsed/sysex-library.db`). Pass `--db PATH` to any `db-*`
+command to use a different file.
+
+```sh
+kwscli db-import /path/to/dumps --db mylib.db
+kwscli db-import bank.zip                 # recursive; archives expanded safely
+kwscli db-import sounds/ --no-recursive
+kwscli db-list --kind patch --search "soft"
+kwscli db-show 42
+kwscli db-fav 42                          # --off clears
+kwscli db-rate 42 4
+kwscli db-tag 42 "ambient, pad"
+kwscli db-note 42 "good starting point"
+kwscli db-hide 42
+kwscli db-hidden
+kwscli db-restore 42
+kwscli db-dedupe --dry-run
+kwscli db-reindex
+kwscli db-similar --kind patch --min-score 80
+```
+
+Import accepts a plain file, a directory, or an archive (`.zip`, `.tar`,
+`.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, gzip, xz). Directories are walked
+recursively by default (`--no-recursive` turns that off). Archives are
+expanded into a private staging area with size/count/ratio limits; unsafe
+member paths and links are skipped and reported, and RAR archives are
+recognised but not extracted. A file imported from inside an archive keeps
+durable `archive-v1:` provenance (the outer archive path plus the member
+chain) so its origin can be reconstructed later. Companion split files in the
+same directory (separate performance, patch and wave-sequence dumps for the
+same bank) are merged into one logical bank before rows are built;
+byte-identical duplicates are collapsed.
+
+`db-import` exits 0 on success, 1 when some files/rows failed or the run was
+cancelled (rows already inserted remain), and 2 when the source or library
+could not be opened.
+
+Duplicates are decided per row. The default keeps one copy per sound.
+`--keep-fx-variants` keeps rows whose sound fingerprint matches but whose full
+bytes differ (for a performance this means the FX/settings outside the sound
+mask; for a patch the sound and full fingerprints are the same).
+`--no-dupe-check` inserts every row. `db-dedupe` folds existing duplicate
+groups (add `--dry-run` to report without changing the library); `db-reindex`
+recomputes digests.
+
+A row can be hidden instead of deleted (`db-hide` / `db-restore`,
+`db-hidden` lists them). Hidden sounds are not re-imported by a later
+`db-import`. When a name collides, the display adds a `#n` suffix; the stored
+name is not rewritten.
+
+`db-similar` lists near-duplicate pairs for review (it never changes the
+library). It compares documented byte regions of canonical rows, buckets
+candidates by wave/patch identity so unrelated sounds are not paired, and
+skips pairs already identical by sound digest and patches whose wave-sequence
+closure is incomplete. The score is a weighted byte-region similarity (patch
+settings and oscillator blocks; performance FX and part regions), reported
+with the heaviest differences. It is a review aid, not an automatic merge.
 
 ## Building a favourites bank
 

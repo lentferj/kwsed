@@ -141,11 +141,12 @@ the right one, which is the mistake that produced the wrong-slot reads.
 
 ## 4. The single-performance dump has never been requested from the unit
 
-**Status:** open.
+**Status:** open (code path exists, hardware-unverified).
 
 `dumps.parse_performance()` decodes function `0x49` correctly from a file.
-It has not been asked for over the wire, so the request form for it is
-unexercised.
+`WavestationBridge.read_performance()` now sends the request and waits for a
+matching reply, but it has not been exercised against a real unit, so the
+request/reply form is still unconfirmed on hardware.
 
 **Blocked on:** hardware time. Low value while item 2 stands — a performance
 whose interior is undecoded is 181 bytes and a name, which the bank dump
@@ -412,15 +413,14 @@ and its quotes from it.
 
 ---
 
-## 13. `Function.SINGLE_PERFORMANCE_REQUEST` is defined but never sent
+## 13. `Function.SINGLE_PERFORMANCE_REQUEST` is defined but never sent — RESOLVED
 
-**Status:** open, cosmetic, expected. **Verified** -- `0x19` appears only
-in the enum and in `REQUEST_FOR_DUMP`. `SINGLE_PATCH_REQUEST` is sent from
-`messages.py:483`; its performance counterpart has no caller because
-single-object reads are still under investigation.
+**Status:** resolved. `WavestationBridge.read_performance()` in
+`kws/bridge.py` sends `single_performance_request()` (`0x19`) and waits for
+the matching `PERFORMANCE_DUMP`. The earlier "no caller" note is stale.
 
-**Blocked on:** TODO 3c. A comment at the enum entry saying so would stop
-the next reader filing this again.
+**Blocked on:** nothing. (Hardware verification of the single-object read
+behaviour remains tracked under TODO 4 / 3c.)
 
 ---
 
@@ -592,22 +592,16 @@ is the thing most likely to be read as meaning something else later.
 
 **Blocked on:** nothing but the decision.
 
-## 22. The MidiQuest `.sqs` format is unread — shared across the projects
+## 22. The MidiQuest `.sqs` format — RESOLVED (shared reader adopted)
 
-**Status:** open, and not specific to this instrument.
+**Status:** resolved. `kws/soundquest.py` now parses the IFF container via
+the shared `vinsynlib.sysex` `.sqs` reader (both banked and listed dialects)
+and keeps only the Korg Wavestation SysEx filter (`kws/importer_sqs.py`
+remains a thin wrapper). MidiQuest-native bodies that carry no Korg SysEx are
+still reported as unsupported, but the container decoding is no longer
+kwsed-specific.
 
-The owner's instrument folders hold `.sqs` files alongside the `.syx`
-dumps. They are **MidiQuest's** own bank format, not the instrument's: an
-IFF-style chunked file with `LIST`, `FORM`, `BANK`, `CHNL`, `SHDR`,
-`FILE`, `TRAN`, `RECV`, `XTRA`, `MPIN`, `MPOT`, `BODY`, `AUDI`,
-`BDEF` and `TDEF` chunks, sizes big-endian, and contents that are not
-simply the raw SysEx.
-
-The same format turns up for **every** instrument in the collection, so
-decoding it once would serve rxved, kwsed, p2ked, x5ded and nanosyned
-alike. Worth doing as shared work rather than five times over.
-
-**Blocked on:** nothing but the decoding. Nothing here depends on it.
+**Blocked on:** nothing.
 
 ## 23. The HCard card-name: not in the `0x51` dump — read path closed, writing parked
 
@@ -833,3 +827,118 @@ the destination, send the four changes, read back to verify. It would be
 faster, but it would still depend on the move not clearing the source, and
 the current read/remap/write path is the one the fence, the undo envelope
 and the Card adoption already cover.
+## 29. Sysex library backend (this branch) — DONE
+
+**Status:** done on this branch (CLI/offline backend; no TUI wiring yet).
+
+Landed:
+- `kws/libcodec.py`: canonical, self-contained library rows.
+  `Patch` rows are fixed 4+426+8784 = 9214 bytes (4-byte header: version,
+  flags `FLAG_INCOMPLETE`/`FLAG_NEEDS_PCM`, 0, 0; 426-byte patch; 8784-byte
+  private wave-sequence bank holding the patch's relocated closure for
+  writable display banks 0,1,2 RAM1-3 and 11 Card). Bank 0 inside a canonical
+  patch row is the private-bank sentinel, not RAM 1. ROM sequence refs stay
+  symbolic; an unresolved/overflow closure (>32 sequences or >500 real steps)
+  is flagged incomplete and not guessed. `Performance` rows are 4+181+8*34 =
+  457 bytes (header, performance, 8 part refs: unused / 32-byte canonical patch
+  sound digest / ROM symbolic / missing). Writable-part pointers inside the
+  stored performance are zeroed so the row is relocation-invariant.
+- `WavestationCodec(RecordCodec)`: kinds `patch`/`performance`; sound mask
+  hides header+name+part-pointer bytes and the performance 21-byte FX block so
+  vinsynlib tiers full/fx-only work; `fx_bytes` returns the FX block for
+  performances, `None` for patches; sound digest is relocation-invariant.
+  `build_library_rows(source)` builds patch rows then performance rows.
+- `kws/syxdb.py`: store binding `APP_NAME="kwsed"`, default path beside the
+  favourites DB, digest-scheme marker `library_meta` key
+  `kwsed_digest_scheme` = `canonical-1` triggering reindex on open; wraps
+  `vinsynlib.syxdb.SyxLibrary` explicitly. Module helpers `sound_digest` /
+  `full_digest` / `masked_sound`; `DuplicateGroup.with_tiers` default codec;
+  hidden rows (`hide`/`restore`/`list_hidden`); `display_names` adds a `#n`
+  suffix at render time only.
+- `kws/staging.py`: archive/directory staging adapted from tg500ed
+  `tg500/archiveimport.py` (stdlib only): zip/tar/tar.gz/tar.xz/gz/xz, nested
+  archives, RAR recognised but unsupported. `ArchiveLimits` (depth 4, 2000
+  members, 128 MiB/member, 512 MiB total, ratio 1000); unsafe members rejected
+  as issues. `archive-v1:` provenance + `materialize_source` re-extraction.
+- `kws/soundquest.py`: uses the shared `vinsynlib.sysex` `.sqs` reader (banked
+  and listed dialects), keeping only the Korg filter (TODO 22).
+- `kwsed/ingest_sources.py`: groups staged files by directory + normalised
+  stem, merges companion components (performances/patches/waveseq), collapses
+  byte-identical duplicates, reports per-file issues.
+- `kwsed/libraryingest.py`: `import_path(path, library, *, recursive=True,
+  policy=DISCARD_SOUND, ...) -> IngestSummary(scanned, imported, skipped,
+  files_failed, issues, cancelled, hidden_skipped)`; hidden-sound skip;
+  per-hit policy needs `on_ask` (default skip); per-row `ValueError` recorded
+  as issue; cancel keeps inserted rows.
+- `kws/similarity.py`: review-only similarity on canonical rows; byte-region
+  scoring (`CHANGE_FLOOR 0.35`; patch settings weight 1.0/byte, osc blocks 2.0;
+  performance FX 2.0, parts 1.0; part pointer bytes masked); bucketing by wave
+  identity (PCM wave, sequence-content hash, ROM sequence, canonical private
+  bank content) for patches and ref key for performances; exact duplicates
+  (same `sound_digest`) left to dedupe; incomplete patches unverified;
+  `min_score 75.0`, `limit 500`; `find_similar`/`compare_patches`/
+  `compare_performances`.
+- `kwsed/dbcli.py` wired into `kwsed/cli.py` as offline commands (no device):
+  `db-list`, `db-show`, `db-fav`, `db-rate`, `db-tag`, `db-note`, `db-hide`,
+  `db-restore`, `db-hidden`, `db-dedupe`, `db-reindex`,
+  `db-import PATH [--no-recursive] [--no-dupe-check | --keep-fx-variants]`
+  (exit 0/1 partial/2 source or open error), `db-similar [--kind]
+  [--min-score] [--limit]`. All take `--db PATH` defaulting to the library
+  beside the favourites DB.
+- Project-local shell modules (not yet wired into `kwsed/app.py`):
+  `kwsed/busy.py` (BusyScreen + run_busy, ported from tg500ed), `kwsed/helpmodal.py`
+  (HelpModal + format/render help, ported from tg500ed), `kwsed/statusline.py`
+  (status_class + word lists, adapted from tg500ed), `kwsed/file_picker.py`
+  gained `allow_directories` + `ctrl+d` to answer the current folder.
+  `kwsed/libraryscreen.py` adds library-browser binding helpers (row note,
+  `capture_items_from_source`, `RowCaptureSource`, `source_bank_from_rows`,
+  `build_library_screen`); not yet wired to a key.
+
+**Blocked on:** nothing (landed).
+
+## 30. Library TUI wiring and app split
+
+**Status:** open.
+
+Wire the shared `LibraryScreen` and the project-local busy/help/statusline
+helpers into `kwsed/app.py`, and split the ~14.5k-line app into
+`kwsed/screens/`. Move the library key to `L` (Library) and move label-card to
+`ctrl+l` so the bindings do not collide. The library screen must use the
+existing fenced write/backup/undo path for any unit write.
+
+**Blocked on:** app structure work; T18/T19 binding helpers and the landed
+backend (TODO 29).
+
+## 31. Preview ladder L0-L3 and hardware probes H1-H4
+
+**Status:** open.
+
+Preview/audition ladder L0-L3 and hardware probes H1-H4 remain to be
+designed and measured on a real unit. No preview path may send MIDI unless the
+operator explicitly requests it, and any future write-capable preview must
+reuse the fenced write path.
+
+**Blocked on:** hardware time; TUI wiring (TODO 30) for UI integration.
+
+## 32. vinsynlib 0.7 upstreaming of generic modules
+
+**Status:** open.
+
+The generic parts staged locally in this branch (staging/archive import,
+library ingest helpers, busy/help/statusline shell patterns where generic)
+should be upstreamed into vinsynlib 0.7 so sibling projects share one
+implementation. Keep kwsed's binding thin.
+
+**Blocked on:** a vinsynlib 0.7 release window; agreement on the shared API.
+
+## 33. Similarity v2 per-parameter weights
+
+**Status:** open.
+
+Similarity v1 (`kws/similarity.py`) scores documented byte regions with fixed
+weights and is review-only. Once patch/performance interiors are decoded beyond
+the current name/pointer/FX regions (TODO 2), replace the coarse byte-region
+weights with per-parameter weights so "sounds alike" tracks audible parameters
+instead of raw byte distance.
+
+**Blocked on:** deeper parameter decode (TODO 2); a corpus to calibrate weights.

@@ -30,6 +30,7 @@ from kws import catalog as cat
 from kws import livenames as _livenames
 from kws import physical as _physical
 from .buildinfo import build_epilog
+from . import dbcli as _dbcli
 
 __all__ = ["main", "build_parser"]
 
@@ -2126,6 +2127,9 @@ _COMMANDS: Dict[str, Callable[[Any, argparse.Namespace], Any]] = {
 }
 _OFFLINE = {"banks", "list", "find", "ports", "cards", "import"}
 
+_COMMANDS.update(_dbcli.HANDLERS)
+_OFFLINE |= set(_dbcli.HANDLERS)
+
 
 def _has_source_for(args: argparse.Namespace, scope: str) -> bool:
     """True when ``--source`` names ``scope`` (its ID, not its glob)."""
@@ -2534,6 +2538,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="where to save the destination before overwriting",
     )
+    _dbcli.add_parsers(sub)
     return parser
 
 
