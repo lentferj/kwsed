@@ -25,17 +25,28 @@ different waves or reference different patches are not "the same sound".
 Patches whose writable wave-sequence closure is incomplete are counted as
 unverified and left out rather than guessed at.  Pairs that the exact
 duplicate check (identical ``sound_digest``) already reports are skipped.
+
+The ranking engine is vinsynlib.similarity (0.7.0); kwsed supplies one
+SimilaritySpec per kind (byte-region comparison as compare, identity key as
+bucket_key) and merges the patch and performance reports; the data types are
+vinsynlib's.
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
 from typing import Any, Callable, Hashable, Iterable, Optional, Sequence, Tuple
 
 from kws import libcodec
 from kws import records as rec
-from vinsynlib.syxdb import SyxRecord
+from vinsynlib import similarity as _engine
+from vinsynlib.similarity import (
+    DEFAULT_LIMIT,
+    DEFAULT_MIN_SCORE,
+    Difference,
+    SimilarityReport,
+    SimilarPair,
+)
 
 __all__ = [
     "DEFAULT_MIN_SCORE",
@@ -48,63 +59,9 @@ __all__ = [
     "find_similar",
 ]
 
-#: Pairs scoring below this are not reported unless the caller asks.
-DEFAULT_MIN_SCORE = 75.0
-
-#: The most pairs a report keeps, best first.
-DEFAULT_LIMIT = 500
-
 #: A change always costs at least this share of a byte's weight; the rest
 #: scales with how far the value moved.
 _CHANGE_FLOOR = 0.35
-
-_ROW_KINDS = frozenset({"patch", "performance"})
-
-
-@dataclass(frozen=True)
-class Difference:
-    """One byte region/field that differs between two records."""
-
-    page: str
-    name: str
-    a: str
-    b: str
-    weight: float
-
-    def text(self) -> str:
-        return f"{self.name}: {self.a} -> {self.b}"
-
-
-@dataclass(frozen=True)
-class SimilarPair:
-    """Two records that probably sound alike, and why they are not identical."""
-
-    a: SyxRecord
-    b: SyxRecord
-    score: float
-    distance: float
-    differences: tuple[Difference, ...] = field(default_factory=tuple)
-
-    @property
-    def reason(self) -> str:
-        """The heaviest changes in one line."""
-        ordered = sorted(self.differences, key=lambda d: -d.weight)
-        shown = [d.text() for d in ordered[:2]]
-        more = len(ordered) - len(shown)
-        if more > 0:
-            shown.append(f"+{more} more")
-        return "; ".join(shown) if shown else "no parameter differs"
-
-
-@dataclass(frozen=True)
-class SimilarityReport:
-    """The outcome of one scan."""
-
-    pairs: tuple[SimilarPair, ...] = ()
-    scanned: int = 0
-    unverified: int = 0
-    truncated: int = 0
-    cancelled: bool = False
 
 
 def _byte_cost(weight: float, a: int, b: int) -> float:
@@ -157,7 +114,7 @@ def compare_patches(a: bytes, b: bytes) -> tuple[float, tuple[Difference, ...]]:
     _validate_row(a, libcodec.PATCH_ROW_SIZE, "patch")
     _validate_row(b, libcodec.PATCH_ROW_SIZE, "patch")
 
-    differences: list[Difference] = []
+    differences = []
     distance = 0.0
 
     # Settings: patch offsets 16..90 => row offsets 20..94.
@@ -216,7 +173,7 @@ def compare_performances(a: bytes, b: bytes) -> tuple[float, tuple[Difference, .
     _validate_row(a, libcodec.PERFORMANCE_ROW_SIZE, "performance")
     _validate_row(b, libcodec.PERFORMANCE_ROW_SIZE, "performance")
 
-    differences: list[Difference] = []
+    differences = []
     distance = 0.0
 
     # FX block: performance offsets 16..37 => row offsets 20..41.
@@ -303,19 +260,6 @@ def _performance_identity_key(row: bytes) -> Hashable:
     return tuple(key)
 
 
-def _row_id(row: object) -> Any:
-    return getattr(row, "id", 0)
-
-
-def _sound_digest(row: object) -> str:
-    value = getattr(row, "sound_digest", "") or ""
-    return str(value)
-
-
-def _kind(row: object) -> str:
-    return str(getattr(row, "kind", ""))
-
-
 def _record(row: object) -> bytes:
     data = getattr(row, "record", b"")
     if isinstance(data, memoryview):
@@ -323,13 +267,107 @@ def _record(row: object) -> bytes:
     return bytes(data)
 
 
-def _same_sound_digest(a: object, b: object) -> bool:
-    da = _sound_digest(a)
-    return bool(da) and da == _sound_digest(b)
+def _as_distance(
+    result: tuple[float, tuple[Difference, ...]],
+) -> tuple[float, tuple[Difference, ...]]:
+    """Return (sum of weights, differences) from (score, differences) pair."""
+    _score, differences = result  # score unused; kept for api compatibility
+    return (sum(d.weight for d in differences), differences)
 
 
-def find_similar(  # noqa: C901
-    rows: Iterable[SyxRecord],
+def _patch_bucket(row: Any) -> Hashable | None:
+    """Identity key for a patch row, or None when the row is incomplete."""
+    data = _record(row)
+    if libcodec.patch_row_is_incomplete(data):
+        return None
+    return _patch_identity_key(data)
+
+
+def _performance_bucket(row: Any) -> Hashable:
+    """Identity key for a performance row."""
+    data = _record(row)
+    return _performance_identity_key(data)
+
+
+_PATCH_SPEC = _engine.SimilaritySpec(
+    kind="patch",
+    record_bytes=libcodec.PATCH_ROW_SIZE,
+    bucket_key=_patch_bucket,
+    compare=lambda a, b: _as_distance(compare_patches(a, b)),
+    max_differing_bytes=None,
+)
+#: Patch comparison using byte-region comparison as compare, identity key as
+#: bucket_key, no byte pre-filter.
+
+_PERFORMANCE_SPEC = _engine.SimilaritySpec(
+    kind="performance",
+    record_bytes=libcodec.PERFORMANCE_ROW_SIZE,
+    bucket_key=_performance_bucket,
+    compare=lambda a, b: _as_distance(compare_performances(a, b)),
+    max_differing_bytes=None,
+)
+#: Performance comparison using byte-region comparison as compare, identity key as
+#: bucket_key, no byte pre-filter.
+
+_SPECS = (_PATCH_SPEC, _PERFORMANCE_SPEC)
+
+
+def _offset_progress(
+    progress: Callable[[int, int], None] | None,
+    offset: int,
+    total: int,
+) -> Callable[[int, int], None] | None:
+    """None when progress is None, else progress callback with offset."""
+    if progress is None:
+        return None
+    return lambda done, _kind_total: progress(offset + done, total)
+
+
+def _merge(
+    reports: Sequence[SimilarityReport],
+    unverified: int,
+    limit: int,
+) -> SimilarityReport:
+    """Merge multiple similarity reports into one, respecting the limit.
+
+    All pairs from all reports are sorted by (-score, a.id, b.id), kept =
+    first max(0, limit); scanned = sum of scanned across reports;
+    unverified = given count + sum of unverified across reports;
+    truncated = sum of reports' truncated + (pairs found - pairs kept);
+    cancelled = any report is cancelled.
+    """
+    all_pairs: list[SimilarPair] = []
+    total_scanned = 0
+    total_unverified_from_reports = 0
+    sum_reports_truncated = 0
+    any_cancelled = False
+
+    for report in reports:
+        all_pairs.extend(report.pairs)
+        total_scanned += report.scanned
+        total_unverified_from_reports += report.unverified
+        sum_reports_truncated += report.truncated
+        if report.cancelled:
+            any_cancelled = True
+
+    all_pairs.sort(key=lambda p: (-p.score, p.a.id, p.b.id))
+
+    kept = max(0, limit)
+    kept_pairs = all_pairs[:kept]
+
+    truncated = sum_reports_truncated + len(all_pairs) - len(kept_pairs)
+
+    return SimilarityReport(
+        pairs=tuple(kept_pairs),
+        scanned=total_scanned,
+        unverified=unverified + total_unverified_from_reports,
+        truncated=truncated,
+        cancelled=any_cancelled,
+    )
+
+
+def find_similar(
+    rows: Iterable[Any],
     *,
     min_score: float = DEFAULT_MIN_SCORE,
     limit: int = DEFAULT_LIMIT,
@@ -344,15 +382,18 @@ def find_similar(  # noqa: C901
     counted as unverified and not compared.  Pairs with equal non-empty
     ``sound_digest`` are skipped (exact duplicates).  Nothing is written
     anywhere.
+
+    Patches are ranked first, then performances, each by
+    ``vinsynlib.similarity.find_similar``, merged best first and cut to
+    ``limit``.  Progress counts the compared rows of both kinds.
     """
-    patch_buckets: dict[Hashable, list[SyxRecord]] = {}
-    perf_buckets: dict[Hashable, list[SyxRecord]] = {}
-    scanned = 0
+    patch_rows: list[Any] = []
+    perf_rows: list[Any] = []
     unverified = 0
 
     for row in rows:
-        kind = _kind(row)
-        if kind not in _ROW_KINDS:
+        kind = str(getattr(row, "kind", ""))
+        if kind not in ("patch", "performance"):
             continue
         data = _record(row)
         if kind == "patch":
@@ -362,80 +403,41 @@ def find_similar(  # noqa: C901
             if libcodec.patch_row_is_incomplete(data):
                 unverified += 1
                 continue
-            key = _patch_identity_key(data)
-            patch_buckets.setdefault(key, []).append(row)
-            scanned += 1
-        else:
+            patch_rows.append(row)
+        else:  # performance
             if len(data) != libcodec.PERFORMANCE_ROW_SIZE:
                 unverified += 1
                 continue
-            key = _performance_identity_key(data)
-            perf_buckets.setdefault(key, []).append(row)
-            scanned += 1
+            perf_rows.append(row)
 
-    buckets: list[tuple[str, list[SyxRecord]]] = []
-    for members in patch_buckets.values():
-        if len(members) > 1:
-            buckets.append(("patch", members))
-    for members in perf_buckets.values():
-        if len(members) > 1:
-            buckets.append(("performance", members))
+    total = len(patch_rows) + len(perf_rows)
+    offset = 0
+    reports: list[SimilarityReport] = []
 
-    total = sum(len(members) for _, members in buckets)
-    done = 0
-    found: list[SimilarPair] = []
+    # Process patches first, then performances.
+    # Each engine call keeps up to ``limit`` pairs; _merge applies the final cut.
+    _engine_limit = max(0, limit)
+    if patch_rows:
+        report = _engine.find_similar(
+            patch_rows,
+            _PATCH_SPEC,
+            min_score=min_score,
+            limit=_engine_limit,
+            cancel=cancel,
+            progress=_offset_progress(progress, offset, total),
+        )
+        reports.append(report)
+        offset += len(patch_rows)
 
-    for kind, members in buckets:
-        for index, first in enumerate(members):
-            if cancel is not None and cancel():
-                return _report(found, scanned, unverified, limit, cancelled=True)
-            done += 1
-            if progress is not None:
-                progress(done, total)
-            first_data = _record(first)
-            for second in members[index + 1 :]:
-                if _same_sound_digest(first, second):
-                    continue
-                second_data = _record(second)
-                if kind == "patch":
-                    score, differences = compare_patches(first_data, second_data)
-                else:
-                    score, differences = compare_performances(first_data, second_data)
-                if score < min_score:
-                    continue
-                ordered = sorted((first, second), key=_row_id)
-                distance = sum(d.weight for d in differences)
-                found.append(
-                    SimilarPair(
-                        a=ordered[0],
-                        b=ordered[1],
-                        score=score,
-                        distance=distance,
-                        differences=differences,
-                    )
-                )
+    if perf_rows and (not reports or not reports[-1].cancelled):
+        report = _engine.find_similar(
+            perf_rows,
+            _PERFORMANCE_SPEC,
+            min_score=min_score,
+            limit=_engine_limit,
+            cancel=cancel,
+            progress=_offset_progress(progress, offset, total),
+        )
+        reports.append(report)
 
-    return _report(found, scanned, unverified, limit, cancelled=False)
-
-
-def _report(
-    found: Sequence[SimilarPair],
-    scanned: int,
-    unverified: int,
-    limit: int,
-    *,
-    cancelled: bool,
-) -> SimilarityReport:
-    ordered = sorted(
-        found,
-        key=lambda p: (-p.score, _row_id(p.a), _row_id(p.b)),
-    )
-    capped = max(0, limit)
-    kept = ordered[:capped]
-    return SimilarityReport(
-        pairs=tuple(kept),
-        scanned=scanned,
-        unverified=unverified,
-        truncated=len(ordered) - len(kept),
-        cancelled=cancelled,
-    )
+    return _merge(reports, unverified, limit)

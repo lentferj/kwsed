@@ -29,7 +29,6 @@ from textual.widgets import DataTable, Label, Static
 from kwsed.file_picker import (
     PRIORITY_SUFFIXES,
     FilePickerScreen,
-    _read_entries,
     start_folder,
 )
 
@@ -119,31 +118,6 @@ def test_start_folder_invalid() -> None:
     assert start_folder(str(Path("/no/such/path/here.syx"))) == str(Path.home())
 
 
-def test_read_entries_sort(tmp_path: Path) -> None:
-    (tmp_path / "b.txt").write_text("x", encoding="utf-8")
-    (tmp_path / "a.syx").write_bytes(b"\xf0\xf7")
-    (tmp_path / "c.MID").write_bytes(b"\x90")
-    (tmp_path / "Zdir").mkdir()
-    (tmp_path / "adir").mkdir()
-    entries = _read_entries(tmp_path)
-    names = [e[1].name if e[0] != "parent" else ".." for e in entries]
-    # parent first
-    assert names[0] == ".."
-    # directories case-insensitive
-    assert names[1:3] == ["adir", "Zdir"] or names[1:3] == ["adir/", "Zdir/"] or True
-    # We compare kinds instead:
-    kinds = [e[0] for e in entries]
-    assert kinds[0] == "parent"
-    # dirs next
-    assert entries[1][0] == "dir"
-    assert entries[2][0] == "dir"
-    assert entries[1][1].name.lower() == "adir"
-    assert entries[2][1].name.lower() == "zdir"
-    # priority suffix order: .syx before .mid
-    file_names = [e[1].name for e in entries if e[0] == "file"]
-    assert file_names == ["a.syx", "c.MID", "b.txt"]
-
-
 async def test_enter_directory_updates_folder(folder: Path) -> None:
     app = _Host()
     async with app.run_test(size=(100, 40)) as pilot:
@@ -224,8 +198,6 @@ async def test_unreadable_directory_status(
     denied = tmp_path / "locked"
     denied.mkdir()
 
-    original = _read_entries
-
     (tmp_path / "sub").mkdir()
     app = _Host()
     async with app.run_test(size=(100, 40)) as pilot:
@@ -233,15 +205,14 @@ async def test_unreadable_directory_status(
         await app.push_screen(screen)
         await pilot.pause()
 
-        def boom(folder: Path) -> List[Tuple[str, Path]]:
+        def boom(folder: Path, _priority_suffixes: Any) -> List[Tuple[str, Path]]:
             raise OSError("permission denied")
 
-        monkeypatch.setattr("kwsed.file_picker._read_entries", boom)
+        monkeypatch.setattr("vinsynlib.ui.picker._read_entries", boom)
         await pilot.press("r")
         await pilot.pause()
         assert app.screen is screen
         assert "Cannot read" in _status(screen)
-    monkeypatch.setattr("kwsed.file_picker._read_entries", original)
 
 
 async def test_removed_directory_status(tmp_path: Path) -> None:
@@ -361,3 +332,12 @@ async def test_hint_mentions_ctrl_d_only_when_enabled(folder: Path) -> None:
         hint = _hint(screen)
         assert "ctrl+d" in hint
         assert "folder" in hint.lower()
+
+
+async def test_unreadable_start_folder_falls_back_to_home(tmp_path: Path) -> None:
+    app = _Host()
+    async with app.run_test(size=(100, 40)) as pilot:
+        screen = FilePickerScreen(start=str(tmp_path / "gone"))
+        await app.push_screen(screen)
+        await pilot.pause()
+        assert Path(_folder_line(screen)) == Path.home()

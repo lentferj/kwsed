@@ -25,7 +25,6 @@ import pytest
 from kws import deps
 from kws import messages as m
 from kws.exceptions import UnsupportedFormat
-from kws.staging import ImportFile
 from kws.types import ImportedBank
 from kwsed.ingest_sources import (
     GroupedBank,
@@ -34,6 +33,7 @@ from kwsed.ingest_sources import (
     source_context,
 )
 from tests.test_bankbuild import make_patch, make_performance, make_waveseq
+from vinsynlib.staging import ImportFile
 
 
 def _perf_dump(name: str = "Copper Dawn") -> bytes:

@@ -627,6 +627,12 @@ def decanonicalize_performance(
 class WavestationCodec(RecordCodec):
     """vinsynlib ``RecordCodec`` for canonical Wavestation library rows."""
 
+    #: vinsynlib stamps the scheme into ``library_meta`` under the key and
+    #: re-indexes a library stamped otherwise once on open; existing libraries
+    #: already carry exactly this key and value.
+    digest_scheme = "canonical-1"
+    digest_scheme_key = "kwsed_digest_scheme"
+
     kinds = {
         "patch": KindSpec(
             name="patch",
@@ -639,6 +645,12 @@ class WavestationCodec(RecordCodec):
             help="Wavestation performance row (performance + 8 patch refs).",
         ),
     }
+
+    def __init__(self, *, fx_tier: bool = True) -> None:
+        #: Whether a performance's FX block is left out of the sound digest
+        #: (reported through ``fx_bytes``, the fx-only duplicate tier);
+        #: ``False`` gives the exact codec the hidden-sound index uses.
+        self.fx_tier = fx_tier
 
     def name(self, record: bytes, kind: str) -> str:
         spec = self.kinds.get(kind)
@@ -656,13 +668,13 @@ class WavestationCodec(RecordCodec):
             # Header (4 bytes) + name (16 bytes) = 20 bytes = 160 bits.
             return Mask((0, 20 * 8))
         if kind == "performance":
-            # Header + name, FX block, then each part's bank/patch pointer bytes.
-            # FX is masked so a changed FX block keeps sound_digest equal and
-            # differs only via fx_bytes() (the fx-only duplicate tier).
-            ranges: List[Tuple[int, int]] = [
-                (0, 20 * 8),
-                ((HEADER_SIZE + 16) * 8, 21 * 8),
-            ]
+            # Header + name, FX block (when the fx tier is on), then each
+            # part's bank/patch pointer bytes. FX is masked so a changed FX
+            # block keeps sound_digest equal and differs only via fx_bytes()
+            # (the fx-only duplicate tier).
+            ranges: List[Tuple[int, int]] = [(0, 20 * 8)]
+            if self.fx_tier:
+                ranges.append(((HEADER_SIZE + 16) * 8, 21 * 8))
             for index in range(rec.PARTS_PER_PERFORMANCE):
                 part_base = HEADER_SIZE + rec.PART_BASE + index * rec.PART_SIZE
                 # Byte 0: bank low bits; byte 1: patch number.

@@ -13,68 +13,38 @@
 # FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
 # details.
 #
-# This module's behaviour and public API are ported from tg500ed.ui.status
-# (tg500ed, GPL-2.0-or-later), adapted to Wavestation terminology.  Nothing
-# here knows about MIDI, the bridge, stores or Textual, so it can move to
-# ``vinsynlib`` unchanged.
+# The classifier and its device-neutral word lists are vinsynlib's
+# (vinsynlib.ui.status, GPL-2.0-or-later); this module adds the Wavestation
+# refusal phrases.
 
 """One status palette for the TUI: attention vs refusal.
 
-A status line is either ordinary, a transient operation the user should
+The classifier and its device-neutral word lists are ``vinsynlib.ui.status``;
+this module adds kwsed's refusal phrases (``KWSED_WARNING_WORDS``) and binds
+them.  A status line is either ordinary, a transient operation the user should
 notice (connecting, scanning, reading, loading, probing), or a refusal or
-failure.  The screens share this classifier so the same sentence is
-coloured the same way everywhere; each screen only supplies the CSS for the
+failure.  The screens share this classifier so the same sentence is coloured
+the same way everywhere; each screen only supplies the CSS for the
 ``attention`` and ``refused`` classes.
 """
 
 from __future__ import annotations
 
-__all__ = ["ATTENTION_WORDS", "WARNING_WORDS", "status_class"]
+from vinsynlib.ui import status as _shared
+from vinsynlib.ui.status import ATTENTION_WORDS
 
-#: Work is in progress; the user should not think the app is idle.
-ATTENTION_WORDS: tuple[str, ...] = (
-    "connecting",
-    "scanning",
-    "reading",
-    "reloading",
-    "loading",
-    "importing",
-    "resolving",
-    "probing",
-    "preparing",
-    "writing",
-    "taking",
-    "checking",
-    "cancelling",
-    "please wait",
-    "still resolving",
-    "found ",
-    "staging",
-    "waiting",
-)
+__all__ = [
+    "ATTENTION_WORDS",
+    "KWSED_WARNING_WORDS",
+    "WARNING_WORDS",
+    "status_class",
+]
 
-#: Something was refused or failed; this is the red alarm.
-WARNING_WORDS: tuple[str, ...] = (
-    "refused",
-    "failed",
-    "failure",
-    "error",
-    "locked",
-    "offline",
-    "cannot",
-    "no unit",
-    "write gate",
-    "write gate locked",
-    "mismatch",
-    "timeout",
-    "not ready",
-    "not armed",
-    "missing",
-    "unsupported",
-    "incomplete",
-    "corrupt",
-    "truncated",
-)
+#: The unit's own refusals, which the shared list leaves to each project.
+KWSED_WARNING_WORDS: tuple[str, ...] = ("no unit", "write gate", "write gate locked")
+
+#: The shared refusal words plus kwsed's own refusal phrases.
+WARNING_WORDS: tuple[str, ...] = (*_shared.WARNING_WORDS, *KWSED_WARNING_WORDS)
 
 
 def status_class(
@@ -92,13 +62,6 @@ def status_class(
     case-insensitive substring search.  Non-string input is coerced with
     ``str()``.
     """
-    if refused:
-        return "refused"
-    if attention:
-        return "attention"
-    lowered = str(text).lower()
-    if any(word in lowered for word in WARNING_WORDS):
-        return "refused"
-    if any(word in lowered for word in ATTENTION_WORDS):
-        return "attention"
-    return ""
+    return _shared.status_class(
+        text, refused=refused, attention=attention, warning_words=WARNING_WORDS
+    )

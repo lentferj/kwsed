@@ -296,7 +296,7 @@ class TestArchive:
             # Archive members carry durable archive-v1: provenance.
             assert rows[0].source_path.startswith("archive-v1:")
             # It should decode to the outer archive path.
-            from kws.staging import decode_archive_provenance
+            from vinsynlib.staging import decode_archive_provenance
 
             decoded = decode_archive_provenance(rows[0].source_path)
             assert decoded is not None
@@ -388,7 +388,7 @@ class TestCancelAndProgress:
         try:
             seen: list[tuple[int, int]] = []
 
-            def progress(done: int, total: int) -> None:
+            def progress(done: int, total: int, label: str) -> None:
                 seen.append((done, total))
 
             summary = import_path(str(root), lib, progress=progress)

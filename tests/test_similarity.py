@@ -149,7 +149,7 @@ class TestPatchIdentityAndFindSimilar:
         assert pair.a.id == 1
         assert pair.b.id == 2
         assert "settings byte 1" in pair.reason
-        assert "->" in pair.reason
+        assert "→" in pair.reason
 
     def test_exact_duplicate_sound_digest_excluded(self):
         a = row(1, "patch", self._patch_row_pcm("ToneA", settings_byte=10), "same")
@@ -449,9 +449,21 @@ class TestFindSimilarControls:
             differences=diffs,
         )
         assert p.reason.startswith(
-            "settings byte 4: 0 -> 1; settings byte 3: 0 -> 1; +2 more"
+            "settings byte 4: 0 → 1; settings byte 3: 0 → 1; +2 more"
         )
 
     def test_difference_text(self):
         d = Difference(page="fx", name="fx byte 1", a="1", b="2", weight=1.0)
-        assert d.text() == "fx byte 1: 1 -> 2"
+        assert d.text() == "fx byte 1: 1 → 2"
+
+
+def test_limit_above_engine_default_is_honoured():
+    rows = []
+    for i in range(40):
+        p = bytearray(make_patch("Made"))
+        p[16] = i
+        rec = libcodec.canonicalize_patch(bytes(p), source_scope="RAM1", sources={})
+        rows.append(row(i + 1, "patch", rec, f"d{i}"))
+    report = find_similar(rows, min_score=0.0, limit=2000)
+    assert len(report.pairs) == 40 * 39 // 2
+    assert report.truncated == 0

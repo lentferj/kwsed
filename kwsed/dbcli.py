@@ -165,25 +165,16 @@ def _cmd_db_note(_device: Any, args: argparse.Namespace) -> int:
 def _cmd_db_hide(_device: Any, args: argparse.Namespace) -> int:
     with _open(args) as library:
         _lookup(library, args.id)
-        library.hide(args.id)
-        row = library.get(args.id)
-    if row is None:
-        raise RuntimeError(f"library row {args.id} disappeared")
-    print(f"id {row.id}: hidden")
+        changed = library.hide(args.id)
+    print(f"record {args.id} {'hidden' if changed else 'was already hidden'}")
     return 0
 
 
 def _cmd_db_restore(_device: Any, args: argparse.Namespace) -> int:
     with _open(args) as library:
-        # get() returns inactive rows too; lookup requires existence.
-        row = library.get(args.id)
-        if row is None:
-            raise ValueError(f"no library row with id {args.id}")
-        library.restore(args.id)
-        row = library.get(args.id)
-    if row is None:
-        raise RuntimeError(f"library row {args.id} disappeared")
-    print(f"id {row.id}: active")
+        _lookup(library, args.id)
+        changed = library.restore(args.id)
+    print(f"record {args.id} {'restored' if changed else 'was not hidden'}")
     return 0
 
 
@@ -275,7 +266,7 @@ def _cmd_db_import(_device: Any, args: argparse.Namespace) -> int:
         library.close()
 
     for issue in summary.issues:
-        print(f"issue: {issue}", file=sys.stderr)
+        print(f"issue: {issue.path}: {issue.reason}", file=sys.stderr)
 
     parts = [
         f"scanned {summary.scanned}",

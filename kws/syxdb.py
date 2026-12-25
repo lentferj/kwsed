@@ -38,14 +38,13 @@ performance never compare as duplicates: the grouping key is ``(kind,
 sound_digest)``.
 
 The file lives beside ``favorites.db`` in the per-platform data directory.
-The stored digest scheme is stamped in ``library_meta`` so a library written
-under an older scheme is re-indexed once on open.
+The scheme is the codec's (``WavestationCodec.digest_scheme``) and vinsynlib
+stamps it and re-indexes an older library once on open.
 """
 
 from __future__ import annotations
 
 import contextlib
-import sqlite3
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -87,12 +86,9 @@ PERFORMANCE = "performance"
 #: The canonical codec for Wavestation records.
 CODEC = WavestationCodec()
 
-#: Names the digest scheme the stored ``sound_digest`` column was computed
-#: under. The shared schema cannot tell that a codec mask changed, so the
-#: wrapper records the scheme in ``library_meta`` and re-indexes once when a
-#: library written under an older scheme is opened.
-_DIGEST_SCHEME_KEY = "kwsed_digest_scheme"
-_DIGEST_SCHEME = "canonical-1"
+#: Same layout, FX kept in the digest; the hidden index uses it so a hidden
+#: identity ignores only the name and relocated pointers.
+_EXACT_CODEC = WavestationCodec(fx_tier=False)
 
 #: The application's binding: its name, its paths, its codec.
 Bound = _syxdb.bind(APP_NAME, CODEC)
@@ -153,6 +149,14 @@ def _incomplete(record: bytes | Sequence[int], kind: str) -> bool:
     return bool(data[1] & FLAG_INCOMPLETE)
 
 
+def _incomplete_row(row: SyxRecord) -> bool:
+    """Whether a stored row is unreadable or has unverified dependencies."""
+    try:
+        return _incomplete(row.record, row.kind)
+    except ValueError:
+        return True
+
+
 # --- duplicate groups --------------------------------------------------------
 
 
@@ -175,47 +179,22 @@ class DuplicateGroup(_syxdb.DuplicateGroup):
 # --- hidden sounds -----------------------------------------------------------
 
 
-class HiddenSounds:
-    """The hidden rows, indexed by exact sound, for import-time lookups.
-
-    A hidden row is a decision: the user does not want that sound in the
-    normal views. An import must not undo it by inserting the same sound
-    again, so the ingest asks this index before it applies the duplicate
-    policy. The test is deliberately stricter than the policy's: only the
-    name is ignored, and performance FX are part of the hidden identity, so a
-    record whose other parameters differ is a different sound and still
-    imports. Active rows are never in the index.
+class HiddenSounds(_syxdb.HiddenSounds):
+    """vinsynlib's index with the exact codec (only the name ignored, FX part
+    of the identity), plus kwsed's rule that an incomplete canonical row is
+    never indexed and never matches.
     """
 
     def __init__(self, rows: Sequence[SyxRecord]) -> None:
-        self._by_sound: dict[tuple[str, str, bytes | None], list[SyxRecord]] = {}
-        for row in rows:
-            try:
-                if _incomplete(row.record, row.kind):
-                    continue
-                key = self._key(row.record, row.kind)
-            except ValueError:
-                continue  # an unreadable stored row can match nothing
-            self._by_sound.setdefault(key, []).append(row)
-
-    @staticmethod
-    def _key(record: bytes | Sequence[int], kind: str) -> tuple[str, str, bytes | None]:
-        """Return the hidden identity, retaining performance FX distinctions."""
-        return (
-            kind,
-            sound_digest(record, kind),
-            CODEC.fx_bytes(bytes(record), kind),
+        super().__init__(
+            [row for row in rows if not _incomplete_row(row)], codec=_EXACT_CODEC
         )
-
-    def __len__(self) -> int:
-        return sum(len(rows) for rows in self._by_sound.values())
 
     def find(self, record: bytes | Sequence[int], kind: str) -> list[SyxRecord]:
         """Hidden rows of ``kind`` holding exactly this sound, in id order."""
         if _incomplete(record, kind):
             return []
-        key = self._key(record, kind)
-        return sorted(self._by_sound.get(key, ()), key=lambda row: row.id)
+        return super().find(record, kind)
 
 
 # --- store -------------------------------------------------------------------
@@ -242,34 +221,6 @@ class SyxLibrary:
         self._store = _syxdb.SyxLibrary(
             default_path() if path is None else path, codec=self.codec
         )
-        self._ensure_digest_scheme()
-
-    def _ensure_digest_scheme(self) -> None:
-        """Re-index once when the stored digests predate the current scheme.
-
-        The marker lives in ``library_meta`` through the store's connection
-        (guarded). Where that is not reachable, or the file cannot be written,
-        the library is left as it is.
-        """
-        connection = getattr(self._store, "_db", None)
-        if connection is None or not callable(getattr(connection, "execute", None)):
-            return
-        try:
-            row = connection.execute(
-                "SELECT value FROM library_meta WHERE key = ?",
-                (_DIGEST_SCHEME_KEY,),
-            ).fetchone()
-            if row is not None and str(row[0]) == _DIGEST_SCHEME:
-                return
-            if self._store.count(inactive=True):
-                self.reindex()
-            with self._store.transaction():
-                connection.execute(
-                    "INSERT OR REPLACE INTO library_meta (key, value) VALUES (?, ?)",
-                    (_DIGEST_SCHEME_KEY, _DIGEST_SCHEME),
-                )
-        except sqlite3.Error:
-            return
 
     @property
     def path(self) -> str:
@@ -335,16 +286,13 @@ class SyxLibrary:
         self._store.set_record(record_id, record, kind=kind, name=name)
 
     def reindex(self) -> int:
-        """Recompute every row's digests after a codec mask change.
+        """The shared store's re-index: only digests change.
 
-        Walks every row through ``set_record``, which recomputes the name and
-        digests in one transaction. Returns the number of rows visited.
+        Never a name or an annotation. Opening a library already runs it once
+        when the codec's scheme differs from the stamped one. Returns the
+        number of rows visited, hidden rows included.
         """
-        rows = self._store.list_records(order="id", inactive=True)
-        with self._store.transaction():
-            for row in rows:
-                self._store.set_record(row.id, row.record, kind=row.kind)
-        return len(rows)
+        return self._store.reindex()
 
     # --- reading ----------------------------------------------------------
 
@@ -367,21 +315,17 @@ class SyxLibrary:
 
     # --- hiding -----------------------------------------------------------
 
-    def hide(self, record_id: int) -> None:
-        """Hide one row from the normal views; nothing else changes."""
-        self._store.set_active(record_id, False)
+    def hide(self, record_id: int) -> bool:
+        """Hide one row and report whether it was active before."""
+        return self._store.hide(record_id)
 
-    def restore(self, record_id: int) -> None:
-        """Show a hidden row again, with its id and annotations intact."""
-        self._store.set_active(record_id, True)
+    def restore(self, record_id: int) -> bool:
+        """Show one hidden row and report whether it was hidden before."""
+        return self._store.restore(record_id)
 
     def list_hidden(self, *, kind: str | None = None) -> list[SyxRecord]:
         """Hidden rows only, in id order."""
-        return [
-            row
-            for row in self._store.list_records(kind=kind, order="id", inactive=True)
-            if not row.active
-        ]
+        return self._store.list_hidden(kind=kind)
 
     def hidden_sounds(self, *, kind: str | None = None) -> HiddenSounds:
         """An index of the hidden rows, to ask "was this sound hidden?"."""
@@ -397,8 +341,13 @@ class SyxLibrary:
         rating_at_least: int | None = None,
         order: str = "id",
         inactive: bool = False,
+        hidden_only: bool = False,
     ) -> list[SyxRecord]:
-        """Rows matching every given filter, in the requested order."""
+        """Rows matching every given filter, in the requested order.
+
+        ``hidden_only`` lists the hidden rows alone, whatever ``inactive``
+        says; every other filter still applies to them.
+        """
         return self._store.list_records(
             kind=kind,
             search=search,
@@ -407,6 +356,7 @@ class SyxLibrary:
             rating_at_least=rating_at_least,
             order=order,
             inactive=inactive,
+            hidden_only=hidden_only,
         )
 
     def search(
@@ -419,6 +369,7 @@ class SyxLibrary:
         rating_at_least: int | None = None,
         order: str = "id",
         inactive: bool = False,
+        hidden_only: bool = False,
     ) -> list[SyxRecord]:
         """Rows whose real name matches ``pattern``, in the requested order."""
         return self.list_records(
@@ -429,6 +380,7 @@ class SyxLibrary:
             rating_at_least=rating_at_least,
             order=order,
             inactive=inactive,
+            hidden_only=hidden_only,
         )
 
     def count(self, *, kind: str | None = None, inactive: bool = False) -> int:

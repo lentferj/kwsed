@@ -205,7 +205,7 @@ def test_db_hide_restore_hidden(tmp_path, capsys):
     # restore brings it back.
     code, out, _err = _run(["db-restore", str(id_a), "--db", db], capsys)
     assert code == 0
-    assert "active" in out
+    assert "restored" in out
 
     code, out, _err = _run(["db-list", "--db", db], capsys)
     assert code == 0

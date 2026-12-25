@@ -30,10 +30,10 @@ from typing import Callable, Dict, List, Sequence, Tuple
 
 from kws import deps, importers
 from kws.exceptions import UnsupportedFormat
-from kws.staging import ImportFile
 from kws.types import ImportedBank
 from kwsed import import_companions as companions
 from kwsed import import_source as isrc
+from vinsynlib.staging import ImportFile
 
 __all__ = [
     "GroupIssue",

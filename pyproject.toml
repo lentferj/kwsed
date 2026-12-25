@@ -9,7 +9,12 @@ description = "Terminal browser for the Korg Wavestation SR"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "GPL-2.0-or-later" }
-dependencies = ["textual>=0.40", "python-rtmidi>=1.5", "vinsynlib>=0.6.0", "rich>=13"]
+dependencies = [
+    "textual>=0.80",
+    "python-rtmidi>=1.5",
+    "vinsynlib[ui]>=0.7.1",
+    "rich>=13",
+]
 
 [project.scripts]
 kwsed = "kwsed.entry:app"
