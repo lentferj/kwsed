@@ -855,11 +855,9 @@ Landed:
   `full_digest` / `masked_sound`; `DuplicateGroup.with_tiers` default codec;
   hidden rows (`hide`/`restore`/`list_hidden`); `display_names` adds a `#n`
   suffix at render time only.
-- `kws/staging.py`: archive/directory staging adapted from tg500ed
-  `tg500/archiveimport.py` (stdlib only): zip/tar/tar.gz/tar.xz/gz/xz, nested
-  archives, RAR recognised but unsupported. `ArchiveLimits` (depth 4, 2000
-  members, 128 MiB/member, 512 MiB total, ratio 1000); unsafe members rejected
-  as issues. `archive-v1:` provenance + `materialize_source` re-extraction.
+- Archive/directory staging is vinsynlib's (`vinsynlib.staging`, 0.7.0):
+  zip/tar/gz/xz, nested archives, `ArchiveLimits`, `archive-v1:` provenance
+  (see TODO 32); kwsed's own `kws/staging.py` is gone.
 - `kws/soundquest.py`: uses the shared `vinsynlib.sysex` `.sqs` reader (banked
   and listed dialects), keeping only the Korg filter (TODO 22).
 - `kwsed/ingest_sources.py`: groups staged files by directory + normalised
@@ -885,11 +883,10 @@ Landed:
   (exit 0/1 partial/2 source or open error), `db-similar [--kind]
   [--min-score] [--limit]`. All take `--db PATH` defaulting to the library
   beside the favourites DB.
-- Project-local shell modules (not yet wired into `kwsed/app.py`):
-  `kwsed/busy.py` (BusyScreen + run_busy, ported from tg500ed), `kwsed/helpmodal.py`
-  (HelpModal + format/render help, ported from tg500ed), `kwsed/statusline.py`
-  (status_class + word lists, adapted from tg500ed), `kwsed/file_picker.py`
-  gained `allow_directories` + `ctrl+d` to answer the current folder.
+- Shell modules (not yet wired into `kwsed/app.py`): busy and help are
+  vinsynlib's (`vinsynlib.ui.busy`, `vinsynlib.ui.help`); `kwsed/statusline.py`
+  and `kwsed/file_picker.py` are thin bindings over vinsynlib.ui.status/picker
+  (`ctrl+d` answers the current folder).
   `kwsed/libraryscreen.py` adds library-browser binding helpers (row note,
   `capture_items_from_source`, `RowCaptureSource`, `source_bank_from_rows`,
   `build_library_screen`); not yet wired to a key.
@@ -900,8 +897,9 @@ Landed:
 
 **Status:** open.
 
-Wire the shared `LibraryScreen` and the project-local busy/help/statusline
-helpers into `kwsed/app.py`, and split the ~14.5k-line app into
+Wire the shared `LibraryScreen`, vinsynlib's busy popup and help modal
+(`vinsynlib.ui.busy`, `vinsynlib.ui.help`) and `kwsed.statusline` into
+`kwsed/app.py`, and split the ~14.5k-line app into
 `kwsed/screens/`. Move the library key to `L` (Library) and move label-card to
 `ctrl+l` so the bindings do not collide. The library screen must use the
 existing fenced write/backup/undo path for any unit write.
@@ -922,14 +920,19 @@ reuse the fenced write path.
 
 ## 32. vinsynlib 0.7 upstreaming of generic modules
 
-**Status:** open.
+**Status:** closed — kwsed adopted vinsynlib 0.7.0. Staging, the ingest
+commit, the hidden-sound index, the digest-scheme re-index, the similarity
+engine, the busy popup, the help modal, the status palette and the file
+picker are vinsynlib's; kwsed keeps its codec, companion grouping, byte-region
+comparison, status phrases and import suffixes. See docs/RESOLUTION_NOTES.md
+§25 "vinsynlib 0.7.0 adoption".
 
 The generic parts staged locally in this branch (staging/archive import,
 library ingest helpers, busy/help/statusline shell patterns where generic)
 should be upstreamed into vinsynlib 0.7 so sibling projects share one
 implementation. Keep kwsed's binding thin.
 
-**Blocked on:** a vinsynlib 0.7 release window; agreement on the shared API.
+**Blocked on:** nothing (done).
 
 ## 33. Similarity v2 per-parameter weights
 

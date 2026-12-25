@@ -1130,18 +1130,23 @@ hidden-row handling (`hide`/`restore`/`list_hidden`), and `display_names`
 which adds a `#n` suffix at render time only (stored names are never
 rewritten).
 
-The digest scheme is stamped in `library_meta` under
-`kwsed_digest_scheme = "canonical-1"`. A library written under an older/missing
-scheme is re-indexed once on open so stored sound digests match the current
-codec mask.
+The scheme is declared on the codec (`WavestationCodec.digest_scheme =
+"canonical-1"`, `digest_scheme_key = "kwsed_digest_scheme"`). vinsynlib (0.7.0)
+stamps it in `library_meta`; an older or missing scheme is re-indexed once on
+open. The re-index recomputes digests only and never renames a row.
 
-### Archive/directory staging (`kws/staging.py`)
+### Archive/directory staging (`vinsynlib.staging`)
 
-Staging is adapted from tg500ed's `tg500/archiveimport.py` (same project
-family, GPL-2.0-or-later); stdlib only. It accepts a plain file, a directory,
-or an archive (`.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.xz`/`.txz`, gzip, xz),
-detected by magic bytes and suffix; archives may nest. RAR data is recognised
-and reported as unsupported, never opened.
+Staging is vinsynlib's `vinsynlib.staging` (0.7.0, moved there from tg500ed's
+`tg500/archiveimport.py`, same project family, GPL-2.0-or-later); stdlib only.
+kwsed's own copy `kws/staging.py` is gone; kwsed stages through
+`vinsynlib.staging`, passing `temp_prefix="kwsed-stage-"`. It accepts a plain
+file, a directory, or an archive (`.zip`, `.tar`, `.tar.gz`/`.tgz`,
+`.tar.xz`/`.txz`, gzip, xz), detected by magic bytes and suffix; archives
+may nest. RAR data is recognised and reported as unsupported, never opened.
+Since the move, a symlinked folder is reported as "symlinked directory not
+followed" and a broken symlink is reported only when its name passes the
+extension filter.
 
 Safety limits (`ArchiveLimits`): depth 4, 2000 members, 128 MiB per member,
 512 MiB total, compression ratio 1000. Members are streamed with enforced
@@ -1168,16 +1173,20 @@ keep their own scope as supplied.
 
 `libraryingest.import_path(path, library, *, recursive=True,
 policy=DISCARD_SOUND, limits=None, progress=None, cancel=None, on_ask=None)`
-stages, groups, builds canonical rows, and inserts them. It returns
-`IngestSummary(scanned, imported, skipped, files_failed, issues, cancelled,
-hidden_skipped)`. Semantics: hidden sounds (same sound digest already hidden
-for the kind) are skipped and never re-imported; duplicate policy is applied
-per row via `vinsynlib.syxdb.apply_policy` (`DISCARD_SOUND` default;
-`DISCARD_FULL` / keep-fx-variants; `BYPASS` / no-dupe-check). A per-hit `Ask`
-consults `on_ask` and defaults to skip when no callback is supplied. A row
-that fails to canonicalise/insert is recorded as an issue (`files_failed`
-counted) and the run continues. Cooperative cancel stops at the next row
-boundary and keeps rows already inserted (`cancelled=True`).
+stages, then stores through `vinsynlib.ingest` (0.7.0).  `parse_banks(staged)`
+is the parse half (files only, one `ParsedUnit` per grouped bank, with staging
+issues followed by grouping issues).  `vinsynlib.ingest.commit_units` is the
+commit half, one transaction per bank.  It returns vinsynlib's `IngestSummary`
+(`scanned`, `imported`, `skipped`, `hidden_skipped`, `files_failed`,
+`units_rolled_back`, `issues` as `IngestIssue(path, reason)`, `cancelled`).
+Semantics: hidden sounds are skipped (unless `BYPASS`); duplicate policy is
+applied per row via `vinsynlib.syxdb.apply_policy` (`DISCARD_SOUND` default;
+`DISCARD_FULL` / keep-fx-variants; `BYPASS` / no-dupe-check).  A per-hit `Ask`
+consults `on_ask` and defaults to skip when no callback is supplied.  A bank
+whose rows fail to store is rolled back whole, reported once as an issue
+(`"record store failed: ..."`) and the run continues.  `progress(done, total,
+label)` is called once per stored bank; cancel stops before the next bank and
+keeps the banks already stored.
 
 ### Review-only similarity (`kws/similarity.py`)
 
@@ -1199,7 +1208,10 @@ weight plus a magnitude term. Weights: patch settings 1.0/byte, patch
 oscillator blocks 2.0/byte; performance FX 2.0/byte, performance part regions
 1.0/byte. Defaults: `min_score 75.0`, `limit 500`. Output is a
 `SimilarityReport` of scored `SimilarPair`s with per-region `Difference`
-reasons.
+reasons. The ranking engine is `vinsynlib.similarity` (0.7.0): kwsed passes one
+`SimilaritySpec` per kind (byte-region comparison as `compare`, identity key as
+`bucket_key`, no byte pre-filter) and merges the patch and performance reports;
+A difference reads `name: a → b`.
 
 ### CLI (`kwsed/dbcli.py`, wired by `kwsed/cli.py`)
 
@@ -1212,17 +1224,29 @@ failure/cancel (inserted rows kept), 2 when the source or library cannot be
 opened. `db-similar [--kind] [--min-score] [--limit]` reports pairs for review
 only.
 
+### vinsynlib 0.7.0 adoption
+
+kwsed requires `` `vinsynlib[ui]>=0.7.1` ``; shared now are `vinsynlib.staging`,
+`vinsynlib.ingest` (`commit_units`, `IngestSummary`, `IngestIssue`),
+the hidden-sound index and re-index in `vinsynlib.syxdb`, `vinsynlib.similarity`,
+and `vinsynlib.ui.busy`, `vinsynlib.ui.help`, `vinsynlib.ui.status`,
+`vinsynlib.ui.picker`; kwsed keeps the Wavestation half (codec and digest
+scheme, companion grouping `parse_banks`, byte-region comparison and identity
+keys, status phrases `KWSED_WARNING_WORDS`, import suffixes); its copies
+`kws/staging.py`, `kwsed/busy.py`, `kwsed/helpmodal.py` are gone (TODO 32).
+
 ### Unresolved
 
-- Wire the shared LibraryScreen + busy/help/statusline into `kwsed/app.py` and
-  split the ~14.5k-line app into `kwsed/screens/`; move the key `L` -> Library
-  and `label-card` -> `ctrl+l` (TODO 30). `kwsed/libraryscreen.py` binding
-  helpers exist but are not wired.
+- Wire the shared LibraryScreen, vinsynlib's busy popup and help modal, and
+  `kwsed.statusline` into `kwsed/app.py`, and split the ~14.5k-line app into
+  `kwsed/screens/`; move the key `L` -> Library and `label-card` -> `ctrl+l`
+  (TODO 30). `kwsed/libraryscreen.py` binding helpers exist but are not wired.
 - Preview ladder L0-L3 and hardware probes H1-H4 (TODO 31); any write-capable
   preview must reuse the fenced write path.
-- Upstream the generic staged modules into vinsynlib 0.7 and keep kwsed as a
-  thin binding (TODO 32).
 - Similarity v2 per-parameter weights once patch/performance interiors are
   decoded beyond the current regions (TODO 33, depends on TODO 2).
 - Whole-bank / multi-card TUI import flows remain as they were; the new
   library is a separate offline store, not a replacement for the bank cache.
+
+vinsynlib 0.7.1 fixed the picker's suffix order and unreadable-start-folder
+fallback; kwsed's wrapper no longer works around either.

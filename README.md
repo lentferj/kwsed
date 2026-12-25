@@ -532,10 +532,12 @@ same readers; `--list` before choosing is cheap and needs no unit.
 
 `I` opens a `ChoiceScreen` — **Whole bank** or **Single / multiple
 performances**. Whole bank asks for a file or unit source; single/multiple
-starts with a `FilePickerScreen`: one directory at a time, `..` to go up,
-import files sorted first, `enter` opens a directory or file, `r` refreshes,
-`esc`/`q` cancels. The start folder is remembered in `ui-state.toml` under
-`[import] folder`.
+starts with a `FilePickerScreen`, vinsynlib's picker: one directory at a
+time, `..` to go up, import files sorted first, `enter` opens a directory
+or file, `r` refreshes, `esc`/`q` cancels; typing filters the listing,
+`⌫` erases the filter or, with an empty filter, goes up a folder,
+`home` returns to the start folder. The start folder is remembered in
+`ui-state.toml` under `[import] folder`.
 
 **Whole bank** first opens a source chooser: a file, or any unit bank
 (`RAM 1`–`RAM 3`, `ROM 4`–`ROM 11`, or the active `Card`). A file goes through
@@ -877,7 +879,9 @@ byte-identical duplicates are collapsed.
 
 `db-import` exits 0 on success, 1 when some files/rows failed or the run was
 cancelled (rows already inserted remain), and 2 when the source or library
-could not be opened.
+could not be opened. Each bank is stored in one transaction: a bank that cannot be stored is
+rolled back whole, reported as an `issue:` line, and the import goes on with the next
+bank.
 
 Duplicates are decided per row. The default keeps one copy per sound.
 `--keep-fx-variants` keeps rows whose sound fingerprint matches but whose full
@@ -888,7 +892,9 @@ groups (add `--dry-run` to report without changing the library); `db-reindex`
 recomputes digests.
 
 A row can be hidden instead of deleted (`db-hide` / `db-restore`,
-`db-hidden` lists them). Hidden sounds are not re-imported by a later
+`db-hidden` lists them). They answer with `record N hidden` or
+`record N was already hidden`, `record N restored` or
+`record N was not hidden`. Hidden sounds are not re-imported by a later
 `db-import`. When a name collides, the display adds a `#n` suffix; the stored
 name is not rewritten.
 

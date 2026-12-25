@@ -72,17 +72,10 @@ kws/bridge.py, kwsed/app.py
     k2kremote  Copyright (C) 2026  k2kremote contributors    - GPL-2.0-or-later
     mpc2emu    Copyright (C) 2025-2026  mpc2emu contributors - GPL-2.0-or-later
 
-kws/staging.py
-  Archive staging adapted from tg500ed's tg500/archiveimport.py
-  (tg500ed contributors, GPL-2.0-or-later, same project family).
-
-kwsed/busy.py, kwsed/helpmodal.py, kwsed/statusline.py
-  Adapted from tg500ed's ui/busy.py, HelpModal and help renderer, and
-  ui/status.py (tg500ed contributors, GPL-2.0-or-later, same project family).
-
-kwsed/file_picker.py
-  Folder-selection behaviour follows tg500ed's picker (tg500ed contributors,
-  GPL-2.0-or-later, same project family).
+kwsed/statusline.py, kwsed/file_picker.py
+  Thin bindings over vinsynlib 0.7.0 (vinsynlib.ui.status, vinsynlib.ui.picker),
+  which carry the tg500ed-derived staging, busy, help, status and picker code
+  (vinsynlib contributors, GPL-2.0-or-later, same project family).
 
 tools/extract_catalog.py
   Reads, but does not redistribute, the user's own System Exclusive dumps.
