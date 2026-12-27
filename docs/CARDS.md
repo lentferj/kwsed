@@ -96,8 +96,8 @@ end.
 ## Browser
 
 - `cards`: the archived cards appear as rows (one per card per kind), with
-  the active one marked `•`; `C` captures the inserted card, `L` labels the
-  selected one. Empty archive: one placeholder row saying to insert a card
+  the active one marked `•`; `C` captures the inserted card, `ctrl+l` labels
+  the selected one. Empty archive: one placeholder row saying to insert a card
   and press `C`.
 - `hcard`: the forty banks as today; `show_card_defaults` renders the
   manual's expected name (dimmed) for uncaptured banks instead of

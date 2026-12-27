@@ -895,17 +895,19 @@ Landed:
 
 ## 30. Library TUI wiring and app split
 
-**Status:** open.
+**Status:** partially resolved (library entry wired).
 
-Wire the shared `LibraryScreen`, vinsynlib's busy popup and help modal
-(`vinsynlib.ui.busy`, `vinsynlib.ui.help`) and `kwsed.statusline` into
-`kwsed/app.py`, and split the ~14.5k-line app into
-`kwsed/screens/`. Move the library key to `L` (Library) and move label-card to
-`ctrl+l` so the bindings do not collide. The library screen must use the
-existing fenced write/backup/undo path for any unit write.
+`L` (Library) opens the shared offline `LibraryScreen` from the real app and
+`ctrl+l` keeps label-card; the owned store is lazy, memory-default for
+demo/tests, and released on dismissal/failure/unmount. The screen is offline
+only (no preview/send/capture/import). Still open: wire vinsynlib's busy popup
+and help modal (`vinsynlib.ui.busy`, `vinsynlib.ui.help`) and `kwsed.statusline`
+where appropriate, split the ~14.5k-line app into `kwsed/screens/`, and add
+library ingest/capture plus fenced library-to-unit integration (any unit write
+must use the existing fenced write/backup/undo path; TODO 31 remains open).
 
-**Blocked on:** app structure work; T18/T19 binding helpers and the landed
-backend (TODO 29).
+**Blocked on:** app structure work; fenced library-to-unit integration design;
+hardware probes (TODO 31).
 
 ## 31. Preview ladder L0-L3 and hardware probes H1-H4
 

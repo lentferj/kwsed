@@ -1224,23 +1224,46 @@ failure/cancel (inserted rows kept), 2 when the source or library cannot be
 opened. `db-similar [--kind] [--min-score] [--limit]` reports pairs for review
 only.
 
-### vinsynlib 0.7.0 adoption
+### vinsynlib 0.7.0 adoption (historical floor)
 
-kwsed requires `` `vinsynlib[ui]>=0.7.1` ``; shared now are `vinsynlib.staging`,
-`vinsynlib.ingest` (`commit_units`, `IngestSummary`, `IngestIssue`),
-the hidden-sound index and re-index in `vinsynlib.syxdb`, `vinsynlib.similarity`,
-and `vinsynlib.ui.busy`, `vinsynlib.ui.help`, `vinsynlib.ui.status`,
-`vinsynlib.ui.picker`; kwsed keeps the Wavestation half (codec and digest
-scheme, companion grouping `parse_banks`, byte-region comparison and identity
-keys, status phrases `KWSED_WARNING_WORDS`, import suffixes); its copies
-`kws/staging.py`, `kwsed/busy.py`, `kwsed/helpmodal.py` are gone (TODO 32).
+kwsed adopted vinsynlib 0.7.0 (the `` `vinsynlib[ui]>=0.7.1` `` floor recorded
+here is historical, not a current requirement statement); shared now are
+`vinsynlib.staging`, `vinsynlib.ingest` (`commit_units`, `IngestSummary`,
+`IngestIssue`), the hidden-sound index and re-index in `vinsynlib.syxdb`,
+`vinsynlib.similarity`, and `vinsynlib.ui.busy`, `vinsynlib.ui.help`,
+`vinsynlib.ui.status`, `vinsynlib.ui.picker`; kwsed keeps the Wavestation half
+(codec and digest scheme, companion grouping `parse_banks`, byte-region
+comparison and identity keys, status phrases `KWSED_WARNING_WORDS`, import
+suffixes); its copies `kws/staging.py`, `kwsed/busy.py`, `kwsed/helpmodal.py`
+are gone (TODO 32).
+
+### Scoped 0.8 library wiring (TODO 30, partial)
+
+`KwsedApp` now takes `library_path` (keyword-only, default `":memory:"`) and
+retains it without opening a store at startup; demo/main passes `":memory:"`,
+a real run passes `kws.syxdb.default_path()`. `L` opens the shared offline
+`LibraryScreen` via `build_library_screen(store)` with no device/gate/preview/
+capture/import callbacks; `ctrl+l` keeps label-card. Busy/exchange-locked
+opens are refused before opening a store; a second open is a no-op while the
+app owns a library store. The owned store (`_library_store`) is cleared before
+close so dismissal/failure/unmount cannot double-close or close a newer store;
+construction/push failure closes the store and reports
+`cannot open library: ...`. The shared hard-delete guard remains in
+`libraryscreen`/`libraryadapters` (the last usable referenced patch cannot be
+hard-deleted; hiding is reversible). No MIDI is sent, no write gate is armed,
+and no library selection routes into the whole-bank write path (TODO 31).
+
+Still open (not claimed): app split into `kwsed/screens/`, busy/help/statusline
+wiring, library ingest/capture, fenced library-to-unit integration, preview
+ladder/probes, and hardware validation.
 
 ### Unresolved
 
-- Wire the shared LibraryScreen, vinsynlib's busy popup and help modal, and
-  `kwsed.statusline` into `kwsed/app.py`, and split the ~14.5k-line app into
-  `kwsed/screens/`; move the key `L` -> Library and `label-card` -> `ctrl+l`
-  (TODO 30). `kwsed/libraryscreen.py` binding helpers exist but are not wired.
+- Finish TODO 30: wire vinsynlib's busy popup and help modal
+  (`vinsynlib.ui.busy`, `vinsynlib.ui.help`) and `kwsed.statusline` where
+  appropriate, split the ~14.5k-line app into `kwsed/screens/`, and add library
+  ingest/capture plus fenced library-to-unit integration (existing fenced
+  write/backup/undo path only). Library entry is wired; full TODO 30 is not.
 - Preview ladder L0-L3 and hardware probes H1-H4 (TODO 31); any write-capable
   preview must reuse the fenced write path.
 - Similarity v2 per-parameter weights once patch/performance interiors are

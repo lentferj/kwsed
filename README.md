@@ -146,9 +146,9 @@ show_card_defaults = false   # hcard: show the manual's bank names before captur
   identifies it by a content digest (the card name is unreadable over MIDI),
   and keeps its names and favourites per card in `physical-cards.json`. New
   content opens a picker: an archived card (e.g. after editing it on the unit)
-  or "New card". `L` labels a card; `⏎` auditions only the card in the slot.
+  or "New card". `ctrl+l` labels a card; `⏎` auditions only the card in the slot.
 - `hcard` — the HCard-101's forty banks, switched on the card itself. `C`
-  captures the active bank, `X` sweeps 00-39, `L` labels. Favourites are kept
+  captures the active bank, `X` sweeps 00-39, `ctrl+l` labels. Favourites are kept
   per bank, and `show_card_defaults` shows the manual's bank names for banks
   not captured yet.
 
@@ -280,14 +280,15 @@ kwsed --port "U6MIDI Pro:U6MIDI Pro MIDI 1 44:0" --device-channel 5
 | `I` | import/copy: whole bank from a file or unit bank, or select performances from files, RAM, ROM or Card into one target bank |
 | `N` | Init bank: open a multi-choice menu for RAM 1–3 (performances, patches, wave sequences per bank) plus a global Multi Mode Setup (space toggles); only ticked items are written, each is separately backed up and verified, and the gate must be armed; the Card is excluded — format it on the unit (FORMAT CARD), then import |
 | `z` / `w` | undo the last write / toggle the write gate |
-| `C` / `L` / `X` | capture the inserted card / label it / sweep HCard banks — read-only on the unit |
+| `C` / `ctrl+l` / `X` | capture the inserted card / label it / sweep HCard banks — read-only on the unit |
+| `L` | open the offline sysex library (no MIDI, no writes) |
 | `i` / `?` / `q` | device identity / help / quit (with staged audition changes still on the unit, quitting asks first: restore them, leave them, or cancel) |
 
 **Moving the cursor never sends anything**, enforced by a test.
 
 `S` is the bulk version of `r`: it reads every real bank and kind, caches the
 records, and can be stopped with `S` again between banks. The demo refuses it
-rather than writing invented names into the live cache. `C`, `L` and `X` do
+rather than writing invented names into the live cache. `C`, `ctrl+l` and `X` do
 nothing when `card_mode = "none"`; `X` is HCard-only. `c`, `[` and `]` set the
 MIDI channel used for selection and audition; the unit's own SysEx base
 channel is the separate `--device-channel`.
@@ -905,6 +906,19 @@ skips pairs already identical by sound digest and patches whose wave-sequence
 closure is incomplete. The score is a weighted byte-region similarity (patch
 settings and oscillator blocks; performance FX and part regions), reported
 with the heaviest differences. It is a review aid, not an automatic merge.
+
+The shared offline library screen (detail, help, hidden view, backup and
+exact/similar dedupe) is configured by `kwsed.libraryscreen.build_library_screen`.
+In the browser, `L` opens it on the populated CLI library (the same default
+path as `kwscli db-*`; `--demo` uses a memory-only library). It is offline:
+preview, send, capture and import are not wired, and unit writes retain the
+existing fenced whole-bank `B` path. `ctrl+l` labels the captured card/bank.
+
+For a file-backed library the default backup location is a `backups/`
+directory next to the library file; an in-memory library has no default
+backup. A hard-delete is guarded: the last usable referenced patch cannot be
+hard-deleted (the guard re-reads stored performances before erasing). Hiding
+is reversible and does not remove the row.
 
 ## Building a favourites bank
 
