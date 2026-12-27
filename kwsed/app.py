@@ -266,7 +266,8 @@ KEY_HINTS = (
     "p patches",
     "S scan",
     "C capture card",
-    "L label card",
+    "L library",
+    "ctrl+l label card",
     "X card sweep",
     "V rating filter",
     "d deps",
@@ -2983,7 +2984,8 @@ class KwsedApp(App[None]):
         Binding("q", "quit", "Quit"),
         Binding("S", "scan_device", "Scan"),
         Binding("C", "capture_card", "Capture card"),
-        Binding("L", "label_card", "Label card"),
+        Binding("L", "library", "Library"),
+        Binding("ctrl+l", "label_card", "Label card"),
         Binding("X", "card_sweep", "Card sweep", show=False),
         Binding("V", "rating_filter", "Rating filter"),
         Binding("d", "show_deps", "Deps"),
@@ -3015,6 +3017,7 @@ class KwsedApp(App[None]):
         bankstore_dir: Optional[str] = None,
         multisets_path: Optional[str] = None,
         auto_read_multi: bool = False,
+        library_path: str = ":memory:",
     ) -> None:
         super().__init__()
         self.device = device
@@ -3167,6 +3170,9 @@ class KwsedApp(App[None]):
                 self._scan_offer_dismissed = False
         else:
             self._scan_offer_dismissed = False
+
+        self._library_path = library_path
+        self._library_store: Any = None
 
         self._undo_log = _undo.make_log(
             apply_hook=self._undo_apply,
@@ -12112,7 +12118,7 @@ class KwsedApp(App[None]):
             self.query_one("#detail", Static).update(
                 f"[b]{card.label or card.id}[/b]{active_marker}\n"
                 f"[dim]{verified} · {digest_prefix} · "
-                f"C captures the inserted card; L labels this one[/dim]{cache_age}"
+                f"C captures the inserted card; ctrl+l labels this one[/dim]{cache_age}"
             )
         self._refresh_deps_pane()
 
@@ -12187,7 +12193,8 @@ class KwsedApp(App[None]):
                 with contextlib.suppress(NoMatches):
                     self.query_one("#detail", Static).update(
                         f"[b]{card.label or card.id}[/b]\n"
-                        f"[dim]C captures the inserted card; L labels this one[/dim]"
+                        "[dim]C captures the inserted card; "
+                        "ctrl+l labels this one[/dim]"
                         f"{cache_age}"
                     )
                 return
@@ -12204,7 +12211,7 @@ class KwsedApp(App[None]):
                 self.query_one("#detail", Static).update(
                     f"[b]{card.label or card.id} {item.kind} {item.number:02d}[/b]  "
                     f"{shown}\n"
-                    f"[dim]C captures the inserted card; L labels this one[/dim]"
+                    f"[dim]C captures the inserted card; ctrl+l labels this one[/dim]"
                     f"{cache_age}"
                 )
             return
@@ -12729,6 +12736,49 @@ class KwsedApp(App[None]):
             "(a few seconds)…"
         )
         self._capture_card_worker(self._current_card, startup=startup)
+
+    def action_library(self) -> None:
+        """Open the offline sysex library browser (no MIDI, no writes)."""
+        if self._busy or self._exchange.locked():
+            self.notify_status("busy", refused=True)
+            return
+        if self._library_store is not None:
+            return
+        from kws import syxdb as _syxdb
+        from kwsed.libraryscreen import build_library_screen
+
+        try:
+            store = _syxdb.SyxLibrary(self._library_path)
+        except Exception as exc:
+            self.notify_status(f"cannot open library: {exc}", refused=True)
+            return
+        self._library_store = store
+
+        def _dismiss(_result: object = None) -> None:
+            owned = self._library_store
+            if owned is not store:
+                return
+            self._library_store = None
+            with contextlib.suppress(Exception):
+                owned.close()
+
+        try:
+            screen = build_library_screen(store)
+            self.push_screen(screen, _dismiss)
+        except Exception as exc:
+            owned = self._library_store
+            self._library_store = None
+            if owned is store:
+                with contextlib.suppress(Exception):
+                    store.close()
+            self.notify_status(f"cannot open library: {exc}", refused=True)
+
+    def on_unmount(self) -> None:
+        store = self._library_store
+        self._library_store = None
+        if store is not None:
+            with contextlib.suppress(Exception):
+                store.close()
 
     def action_label_card(self) -> None:  # noqa: C901
         """Set a local label on the captured card under the cursor.
@@ -14315,22 +14365,23 @@ are different objects; performance 7 is not patch 7.
   `cards`   one or several ordinary Program Cards. `C` reads the inserted
             card, identifies it by its content, and files it in the
             physical archive; new content opens a picker (an existing
-            card, or "New card"). `L` labels the selected card. Each card
+            card, or "New card"). `ctrl+l` labels the selected card. Each card
             keeps its own names and favourites. Enter auditions only the
             card that is in the slot; other archive rows are read-only
             until that card is inserted.
   `hcard`   the HCard's forty banks, switched physically on the card.
             Every bank is listed; the one marked `•` is the last active
             bank. `C` captures the bank on the card, `X` sweeps 00-39,
-            `L` labels. `show_card_defaults = true` shows the manual's
+            `ctrl+l` labels. `show_card_defaults = true` shows the manual's
             pre-set names for banks not captured yet.
 
   C   capture what is in the slot: the HCard bank (`hcard`) or the
       inserted card (`cards`). SILENT; files its names.
   X   card sweep (`hcard` only): walk 00-39, asking you to select each
       bank on the card between reads.
-  L   label the captured bank or card. This is kwsed's own label, not the
+  ctrl+l  label the captured bank or card. This is kwsed's own label, not the
       card's name: the card name is unreadable over MIDI (TODO 23).
+  L   open the offline sysex library (no MIDI, no writes).
   ⏎   on a Card row, auditions only the bank/card that is in the slot;
       kwsed refuses a row that is not the active one.
 
@@ -14530,6 +14581,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     multisets_path = (
         None if getattr(args, "demo", False) else _multisets_mod.default_path()
     )
+    from kws import syxdb as _syxdb
+
+    library_path = ":memory:" if args.demo else _syxdb.default_path()
     app = KwsedApp(
         device,
         catalog=cat.load(args.catalog),
@@ -14547,6 +14601,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         bankstore_dir=None if args.demo else bankstore.default_dir(),
         multisets_path=multisets_path,
         auto_read_multi=True,
+        library_path=library_path,
     )
     try:
         app.run()

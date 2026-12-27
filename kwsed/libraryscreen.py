@@ -29,11 +29,15 @@ store when none is passed; the caller closes it).
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any, Callable, List, Mapping, Sequence, Tuple
 
 from kws import deps, libcodec
 from kws import records as rec
 from kws.syxdb import SyxLibrary, SyxRecord, default_path
+from kwsed import libraryadapters
+from vinsynlib.ui.help import HelpSections
 from vinsynlib.ui.library import CaptureItem, LibraryScreen, SourceBank, SourceRow
 
 __all__ = [
@@ -42,6 +46,9 @@ __all__ = [
     "RowCaptureSource",
     "source_bank_from_rows",
     "build_library_screen",
+    "record_detail_lines",
+    "LIBRARY_HELP_SECTIONS",
+    "DEDUPE_HELP_SECTIONS",
 ]
 
 # A patch row's private wave-sequence bank holds 32 sequence headers of
@@ -158,6 +165,88 @@ def _performance_row_note(data: bytes) -> str:
     if (flags & libcodec.FLAG_INCOMPLETE) or missing:
         text += ", incomplete"
     return text
+
+
+def record_detail_lines(row: SyxRecord) -> list[str]:
+    """Return plain detail lines for one stored library row.
+
+    Never renders markup and never sends MIDI. Wrong-width or undecodable
+    record bytes yield the fallback summary rather than raising.
+    """
+    try:
+        summary = row_note(row.record, row.kind) or "unreadable canonical record"
+    except Exception:
+        summary = "unreadable canonical record"
+    source = row.source_label or row.source_path or ""
+    return [
+        f"row: {row.id}",
+        f"name: {row.name}",
+        f"kind: {row.kind}",
+        f"summary: {summary}",
+        f"favourite: {'yes' if row.favourite else 'no'}",
+        f"rating: {row.rating}",
+        f"tags: {row.tags}",
+        f"note: {row.note}",
+        f"source: {source}",
+    ]
+
+
+LIBRARY_HELP_SECTIONS: HelpSections = (
+    (
+        "Sysex library (offline)",
+        (
+            (
+                "",
+                "This is an offline library view. Preview, send, capture and "
+                "import are not wired here; unit writes retain the existing "
+                "fenced bank path.",
+            ),
+            ("T", "Cycle the kind filter (patch / performance / all)."),
+            ("d", "Show detail for the selected record."),
+            ("?", "Show this help."),
+            ("H", "Hide the selected row, or restore it in hidden view."),
+            ("v", "Cycle view: all / favourites / non-favourites / hidden."),
+            (
+                "B",
+                "Back up the library to the backups directory (file-backed "
+                "libraries only).",
+            ),
+            ("D", "Open the dedupe screen."),
+            ("f / * / t / n", "Edit favourite, rating, tags and note annotations."),
+            ("/ V s", "Search, filter by rating, and change sort order."),
+            ("Esc / q", "Close the library screen."),
+        ),
+    ),
+)
+
+DEDUPE_HELP_SECTIONS: HelpSections = (
+    (
+        "Dedupe (offline)",
+        (
+            (
+                "",
+                "This is an offline dedupe view. Preview, send, capture and "
+                "import are not wired here; unit writes retain the existing "
+                "fenced bank path.",
+            ),
+            (
+                "k / m / d",
+                "Hard-delete a duplicate (keep/remove/confirm as offered). "
+                "Confirmation is required before a hard-delete.",
+            ),
+            ("H", "Hide a row instead of deleting it (reversible)."),
+            ("s", "Show similar (near-duplicate) pairs."),
+            (
+                "Esc",
+                "In similarity view, return to exact mode; then close the "
+                "dedupe screen.",
+            ),
+            ("?", "Show this help."),
+            ("close", "Close the dedupe screen (Esc / q)."),
+            ("", "The last usable referenced patch cannot be hard-deleted."),
+        ),
+    ),
+)
 
 
 def capture_items_from_source(
@@ -277,15 +366,46 @@ def build_library_screen(
 
     When ``library`` is ``None`` a :class:`~kws.syxdb.SyxLibrary` is opened at
     :func:`~kws.syxdb.default_path`. The caller owns the library and is
-    responsible for closing it; this function never closes it.
+    responsible for closing it; this function never closes a library passed in.
+    If the factory opened the default store and construction fails, the store
+    is closed before the exception is raised.
 
-    ``row_note`` defaults to this module's :func:`row_note` when not supplied.
-    All other keyword arguments are forwarded to :class:`LibraryScreen` (e.g.
-    ``favorites``, ``write_gate``, ``send_handler``, ``previewer``,
-    ``capture_source``, ``import_source``, ``ui_state_path``,
-    ``ui_state_settings``, ``extra_column``).
+    Defaults configure the shared offline library screen (detail/help/hidden/
+    backup and exact/similar dedupe). Explicit keyword arguments, including
+    ``None`` or ``False``, override these defaults.
     """
+    opened: SyxLibrary | None = None
     if library is None:
-        library = SyxLibrary(default_path())
-    kwargs.setdefault("row_note", row_note)
-    return LibraryScreen(library, **kwargs)
+        opened = SyxLibrary(default_path())
+        library = opened
+    try:
+        kwargs.setdefault("favorites", library)
+        kwargs.setdefault("row_note", row_note)
+        kwargs.setdefault("kind_cycle", ("patch", "performance"))
+        kwargs.setdefault("detail_provider", record_detail_lines)
+        kwargs.setdefault("help_sections", LIBRARY_HELP_SECTIONS)
+        kwargs.setdefault("dedupe_screen", True)
+        kwargs.setdefault("similar_provider", libraryadapters.similar_provider)
+        kwargs.setdefault("dedupe_compare_lines", libraryadapters.compare_pair_lines)
+        kwargs.setdefault("dedupe_help_sections", DEDUPE_HELP_SECTIONS)
+        if "erase_guard" not in kwargs or "discard_guard" not in kwargs:
+            guard = libraryadapters.make_discard_guard(library)
+            kwargs.setdefault("erase_guard", guard)
+            kwargs.setdefault("discard_guard", guard)
+        if "backup_dir" not in kwargs:
+            lib_path = getattr(library, "path", None)
+            try:
+                path_text = os.fspath(lib_path) if lib_path is not None else ""
+            except TypeError:
+                path_text = ""
+            if isinstance(path_text, str) and path_text and path_text != ":memory:":
+                backup_root = Path(path_text)
+                kwargs.setdefault(
+                    "backup_dir",
+                    lambda backup_root=backup_root: backup_root.parent / "backups",
+                )
+        return LibraryScreen(library, **kwargs)
+    except Exception:
+        if opened is not None:
+            opened.close()
+        raise

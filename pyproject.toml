@@ -12,7 +12,7 @@ license = { text = "GPL-2.0-or-later" }
 dependencies = [
     "textual>=0.80",
     "python-rtmidi>=1.5",
-    "vinsynlib[ui]>=0.7.1",
+    "vinsynlib[ui]>=0.8.0",
     "rich>=13",
 ]
 

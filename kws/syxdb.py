@@ -45,8 +45,10 @@ stamps it and re-indexes an older library once on open.
 from __future__ import annotations
 
 import contextlib
+import os
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from kws.libcodec import FLAG_INCOMPLETE, WavestationCodec
@@ -452,6 +454,22 @@ class SyxLibrary:
     def discard(self, record_id: int, *, merge_into: int | None = None) -> None:
         """Delete one row, optionally merging its annotations into a survivor."""
         self._store.discard(record_id, merge_into=merge_into)
+
+    def backup_to(
+        self,
+        destination: str | os.PathLike[str],
+        *,
+        companions: Sequence[str | os.PathLike[str]] = (),
+        force: bool = False,
+    ) -> list[tuple[Path, Path]]:
+        """Snapshot this library's database through the shared store.
+
+        Ownership and semantics are the shared store's: this delegates to the
+        bound :class:`vinsynlib.syxdb.SyxLibrary` unchanged, so its conflict
+        handling, companion/journal copying, integrity check, in-memory no-op
+        and result shape are preserved here.
+        """
+        return self._store.backup_to(destination, companions=companions, force=force)
 
     # --- rendering --------------------------------------------------------
 

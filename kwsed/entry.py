@@ -35,20 +35,22 @@ import sys
 
 #: The minimum that has the API this project was written against.
 #:
-#: ``0.7.1`` is the version this project is developed against because it
-#: adds the shared staging, ingest, similarity and UI kit (``ui.busy``,
-#: ``ui.help``, ``ui.status``, ``ui.picker``) this project imports. It
-#: carries the 0.6.0/0.4.2 additions: ``backup`` (the family envelope for
-#: pre-write snapshots), ``livenames`` (live names persisted beside the
-#: favourites DB), ``catalog``'s ``make_key``/``split_key`` and ``UNNAMED``
-#: discipline, ``ui.report`` (ReportScreen frame), ``ui.work`` (BusyGate,
-#: close_when_idle, QUIET_BRIDGE_ERRORS), ``render`` (headless
-#: tables/progress), ``spec`` (flag tiers, exit codes), and ``build``
-#: (build_of, version/help line) — plus the sysex-db modules.
-MINIMUM = (0, 7, 1)
+#: ``0.8.0`` is the version this project is developed against because it
+#: adds the LibraryScreen extension seams, online backup, and DedupeScreen
+#: that the wired UI imports. It carries the 0.7.1 additions: the shared
+#: staging, ingest, similarity and UI kit (``ui.busy``, ``ui.help``,
+#: ``ui.status``, ``ui.picker``) this project imports; and the 0.6.0/0.4.2
+#: additions: ``backup`` (the family envelope for pre-write snapshots),
+#: ``livenames`` (live names persisted beside the favourites DB), ``catalog``'s
+#: ``make_key``/``split_key`` and ``UNNAMED`` discipline, ``ui.report``
+#: (ReportScreen frame), ``ui.work`` (BusyGate, close_when_idle,
+#: QUIET_BRIDGE_ERRORS), ``render`` (headless tables/progress), ``spec`` (flag
+#: tiers, exit codes), and ``build`` (build_of, version/help line) — plus the
+#: sysex-db modules.
+MINIMUM = (0, 8, 0)
 
 #: Where to get it; on PyPI since 0.4.2.
-SOURCE = "vinsynlib[ui]>=0.7.1"
+SOURCE = "vinsynlib[ui]>=0.8.0"
 
 
 def _release_parts(version: str, width: int) -> tuple[int, ...] | None:
