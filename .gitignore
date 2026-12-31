@@ -22,3 +22,6 @@ htmlcov/
 
 # Local agent tooling state; never part of the published tree.
 .opencode/
+
+# Local AI assistant instructions and orchestration files.
+/docs/IMPORT_SELFCONTAINED_PROMPTS.md
